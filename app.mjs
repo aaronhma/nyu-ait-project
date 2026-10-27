@@ -1,5 +1,5 @@
 import "dotenv/config";
-import { User } from "./db.mjs";
+import { User } from "./db.js";
 
 import path from "node:path";
 import { fileURLToPath } from "node:url";
