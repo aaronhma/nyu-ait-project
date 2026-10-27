@@ -1,0 +1,10 @@
+node_modules/
+coverage/
+npm-debug.log*
+
+# secrets: environment variables and exchange API private keys
+.env
+*.pem
+*.key
+
+.DS_Store

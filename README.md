@@ -2,6 +2,9 @@
 
 ## Completed by [@aaronhma](https://github.com/aaronhma)
 
+> ![WARNING]
+> The current code does not run properly as I have not fully set everything up. It will work in Milestone 2.
+
 The content below is an example project proposal / requirements document. Replace the text below the lines marked "__TODO__" with details specific to your project. Remove the "TODO" lines.
 
 (___TODO__: your project name_)
