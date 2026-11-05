@@ -13,30 +13,33 @@
   "author": "Aaron Ma (https://github.com/aaronhma)",
   "license": "MIT",
   "private": true,
-  "type": "module",
-  "main": "app.mjs",
   "scripts": {
-    "start": "node app.mjs",
-    "dev": "node --watch app.mjs",
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
     "test": "vitest run"
   },
   "engines": {
-    "node": ">=20.19"
+    "node": ">=22"
   },
   "dependencies": {
-    "dotenv": "^18.0.9",
-    "express": "^5.3.0",
-    "express-session": "^1.19.0",
-    "hbs": "^4.4.0",
+    "@supabase/ssr": "^0.12.7",
+    "@supabase/supabase-js": "^2.119.0",
     "lightweight-charts": "^5.2.1",
-    "mongoose": "^9.11.4",
-    "passport": "^0.7.0",
-    "passport-local-mongoose": "^9.2.1",
+    "next": "^16.4.5",
     "polymarket-us": "^0.1.1",
-    "socket.io": "^4.8.4",
-    "ws": "^8.22.0"
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "server-only": "^0.0.1",
+    "ws": "^8.22.1"
   },
   "devDependencies": {
-    "vitest": "^5.0.5"
+    "@tailwindcss/postcss": "^4.3.4",
+    "@types/node": "^26.6.6",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "tailwindcss": "^4.3.4",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.0"
   }
 }

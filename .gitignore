@@ -4,7 +4,10 @@ npm-debug.log*
 
 # secrets: environment variables and exchange API private keys
 .env
+.env*.local
 *.pem
 *.key
 
+.next/
+out/
 .DS_Store
