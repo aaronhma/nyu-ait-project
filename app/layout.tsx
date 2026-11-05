@@ -1,7 +1,21 @@
 import type { Metadata } from "next";
+import { Familjen_Grotesk, Spline_Sans_Mono } from "next/font/google";
 import { SiteNav } from "@/components/site-nav";
 import { getCurrentUser } from "@/lib/auth";
+import { themeBoot } from "@/lib/theme-boot";
 import "./globals.css";
+
+const sans = Familjen_Grotesk({
+  subsets: ["latin"],
+  variable: "--font-familjen",
+  display: "swap",
+});
+
+const mono = Spline_Sans_Mono({
+  subsets: ["latin"],
+  variable: "--font-spline",
+  display: "swap",
+});
 
 export const metadata: Metadata = {
   title: "Polytrading - World's Best Prediction Market Trading Terminal",
@@ -16,10 +30,25 @@ export default async function RootLayout({
   const user = await getCurrentUser();
 
   return (
-    <html lang="en">
-      <body className="bg-white font-sans text-ink antialiased">
+    <html
+      lang="en"
+      className={`${sans.variable} ${mono.variable} h-full`}
+      suppressHydrationWarning
+    >
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: themeBoot }} />
+      </head>
+      <body className="min-h-full bg-canvas font-sans text-ink antialiased">
+        <a
+          href="#content"
+          className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-10 focus:rounded-md focus:bg-paper focus:px-3 focus:py-2"
+        >
+          Skip to content
+        </a>
         <SiteNav user={user} />
-        <main className="mx-auto max-w-[1200px] px-6 py-6">{children}</main>
+        <main id="content" className="mx-auto max-w-5xl px-4 py-6 sm:px-6">
+          {children}
+        </main>
       </body>
     </html>
   );

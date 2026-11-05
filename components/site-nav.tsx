@@ -1,6 +1,7 @@
 import Link from "next/link";
-import { logout } from "@/app/auth/actions";
 import type { CurrentUser } from "@/lib/auth";
+import { AccountMenu } from "@/components/account-menu";
+import { ThemeToggle } from "@/components/theme-toggle";
 
 const APP_LINKS = [
   ["/dashboard", "Dashboard"],
@@ -11,41 +12,48 @@ const APP_LINKS = [
   ["/accounts", "Accounts"],
 ] as const;
 
+const linkClass =
+  "rounded-sm text-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
+
 export function SiteNav({ user }: { user: CurrentUser | null }) {
   return (
-    <nav className="flex items-center gap-5 border-b border-line px-6 py-3">
-      <Link href="/" className="font-bold text-ink">
-        Polytrading
-      </Link>
-      {user ? (
-        <>
-          {APP_LINKS.map(([href, label]) => (
-            <Link key={href} href={href} className="text-muted hover:text-ink">
-              {label}
+    <header className="border-b border-line bg-paper">
+      <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-x-5 gap-y-2 px-4 py-3 sm:px-6">
+        <Link
+          href="/"
+          className="rounded-sm text-lg font-semibold tracking-tight text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+        >
+          Polytrading
+        </Link>
+        <nav className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+          {user ? (
+            APP_LINKS.map(([href, label]) => (
+              <Link key={href} href={href} className={linkClass}>
+                {label}
+              </Link>
+            ))
+          ) : (
+            <Link href="/markets" className={linkClass}>
+              Markets
             </Link>
-          ))}
-          <form action={logout} className="ml-auto flex items-center gap-4">
-            <span>{user.username ?? "Account"}</span>
-            <button type="submit" className="text-muted hover:text-ink">
-              Log out
-            </button>
-          </form>
-        </>
-      ) : (
-        <>
-          <Link href="/markets" className="text-muted hover:text-ink">
-            Markets
-          </Link>
-          <span className="ml-auto flex items-center gap-4">
-            <Link href="/login" className="text-muted hover:text-ink">
-              Log in
-            </Link>
-            <Link href="/register" className="text-muted hover:text-ink">
-              Sign up
-            </Link>
-          </span>
-        </>
-      )}
-    </nav>
+          )}
+        </nav>
+        <div className="ml-auto flex items-center gap-3">
+          {user ? (
+            <AccountMenu name={user.username ?? "Account"} />
+          ) : (
+            <>
+              <ThemeToggle />
+              <Link
+                href="/login"
+                className="rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-accent-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+              >
+                Sign in
+              </Link>
+            </>
+          )}
+        </div>
+      </div>
+    </header>
   );
 }

@@ -3,7 +3,11 @@ import { NextResponse, type NextRequest } from "next/server";
 import { hasSupabaseEnv, publishableSupabaseEnv } from "@/lib/supabase/env";
 
 const PUBLIC_PATH =
-  /^\/$|^\/markets(?:\/|$)|^\/login(?:\/|$)|^\/register(?:\/|$)|^\/auth(?:\/|$)/;
+  /^\/$|^\/markets(?:\/|$)|^\/login(?:\/|$)|^\/auth(?:\/|$)/;
+
+function isRegisterPath(pathname: string) {
+  return pathname === "/register" || pathname.startsWith("/register/");
+}
 
 function isPublicPath(pathname: string) {
   return PUBLIC_PATH.test(pathname);
@@ -11,6 +15,12 @@ function isPublicPath(pathname: string) {
 
 export async function updateSession(request: NextRequest) {
   if (!hasSupabaseEnv()) {
+    if (isRegisterPath(request.nextUrl.pathname)) {
+      const url = request.nextUrl.clone();
+      url.pathname = "/login";
+      url.search = "";
+      return NextResponse.redirect(url);
+    }
     if (isPublicPath(request.nextUrl.pathname)) {
       return NextResponse.next({ request });
     }
@@ -54,9 +64,16 @@ export async function updateSession(request: NextRequest) {
   const user = data?.claims;
   const { pathname } = request.nextUrl;
 
-  if (user && (pathname === "/login" || pathname === "/register")) {
+  if (user && (pathname === "/login" || isRegisterPath(pathname))) {
     const redirectUrl = request.nextUrl.clone();
     redirectUrl.pathname = "/";
+    redirectUrl.search = "";
+    return carrySession(supabaseResponse, NextResponse.redirect(redirectUrl));
+  }
+
+  if (isRegisterPath(pathname)) {
+    const redirectUrl = request.nextUrl.clone();
+    redirectUrl.pathname = "/login";
     redirectUrl.search = "";
     return carrySession(supabaseResponse, NextResponse.redirect(redirectUrl));
   }

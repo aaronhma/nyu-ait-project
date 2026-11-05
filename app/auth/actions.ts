@@ -1,74 +1,58 @@
 "use server";
 
+import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { createClient } from "@/lib/supabase/server";
+import { AUTH_NEXT_COOKIE, safeNext } from "@/lib/auth-redirect";
+import { isEmail } from "@/lib/pending-email";
 import { hasSupabaseEnv } from "@/lib/supabase/env";
+import { createClient } from "@/lib/supabase/server";
 
-function authError(path: "/login" | "/register", message: string): never {
-  redirect(`${path}?error=${encodeURIComponent(message)}`);
+export type AuthResult = { ok: true } | { error: string };
+
+function normalizeEmail(value: string) {
+  return value.trim().toLowerCase();
 }
 
-export async function login(formData: FormData) {
+export async function sendMagicLink(
+  email: string,
+  nextPath: string,
+): Promise<AuthResult> {
   if (!hasSupabaseEnv()) {
-    authError(
-      "/login",
-      "Add your Supabase URL and publishable key to .env.local.",
-    );
+    return {
+      error: "Add your Supabase URL and publishable key to .env.local.",
+    };
   }
 
-  const email = String(formData.get("email") ?? "").trim();
-  const password = String(formData.get("password") ?? "");
-  if (!email || !password) {
-    authError("/login", "Email and password are required.");
+  const normalized = normalizeEmail(email);
+  if (!isEmail(normalized)) {
+    return { error: "Enter a valid email address." };
   }
 
-  const supabase = await createClient();
-  const { error } = await supabase.auth.signInWithPassword({ email, password });
-  if (error) authError("/login", error.message);
-
-  redirect("/");
-}
-
-export async function register(formData: FormData) {
-  if (!hasSupabaseEnv()) {
-    authError(
-      "/register",
-      "Add your Supabase URL and publishable key to .env.local.",
-    );
+  const origin = (await headers()).get("origin");
+  if (!origin) {
+    return { error: "Could not build the sign-in link." };
   }
 
-  const username = String(formData.get("username") ?? "").trim();
-  const email = String(formData.get("email") ?? "").trim();
-  const password = String(formData.get("password") ?? "");
-
-  if (!/^[A-Za-z0-9_]{3,40}$/.test(username)) {
-    authError(
-      "/register",
-      "Username must be 3–40 characters: letters, numbers, and underscores.",
-    );
-  }
-  if (!email.includes("@")) {
-    authError("/register", "Enter a valid email address.");
-  }
-  if (password.length < 8) {
-    authError("/register", "Password must be at least 8 characters.");
-  }
-
-  const supabase = await createClient();
-  const { data, error } = await supabase.auth.signUp({
-    email,
-    password,
-    options: { data: { username } },
+  const cookieStore = await cookies();
+  cookieStore.set(AUTH_NEXT_COOKIE, safeNext(nextPath), {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    path: "/",
+    maxAge: 60 * 60,
   });
-  if (error) authError("/register", error.message);
 
-  if (!data.session) {
-    redirect(
-      `/login?message=${encodeURIComponent("Check your email to confirm your account.")}`,
-    );
-  }
+  const supabase = await createClient();
+  const { error } = await supabase.auth.signInWithOtp({
+    email: normalized,
+    options: {
+      shouldCreateUser: true,
+      emailRedirectTo: `${origin}/auth/callback`,
+    },
+  });
 
-  redirect("/");
+  if (error) return { error: error.message };
+  return { ok: true };
 }
 
 export async function logout() {

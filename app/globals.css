@@ -1,13 +1,44 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 @theme {
-  --color-ink: #1f2328;
-  --color-muted: #656d76;
-  --color-line: #d0d7de;
-  --color-bid: #1a7f37;
-  --color-ask: #cf222e;
-  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-  --font-mono: ui-monospace, "SFMono-Regular", Menlo, monospace;
+  --color-canvas: #e7eef2;
+  --color-paper: #f7fafb;
+  --color-ink: #12202b;
+  --color-muted: #3f5666;
+  --color-line: #c5d2db;
+  --color-accent: #0a5c64;
+  --color-accent-ink: #f4fbfb;
+  --color-bid: #0e7a45;
+  --color-ask: #b4332b;
+  --font-sans: var(--font-familjen), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-spline), ui-monospace, monospace;
+}
+
+.dark {
+  --color-canvas: #0e1a22;
+  --color-paper: #152733;
+  --color-ink: #e6eef3;
+  --color-muted: #9eb4c2;
+  --color-line: #2c4654;
+  --color-accent: #8fd6dd;
+  --color-accent-ink: #0e1a22;
+  --color-bid: #5dca8e;
+  --color-ask: #ff8d86;
+}
+
+html {
+  background: var(--color-canvas);
+  color: var(--color-ink);
+}
+
+html.auth-sent .auth-email-step {
+  display: none;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--color-accent) 35%, transparent);
 }
 
 @utility num {
