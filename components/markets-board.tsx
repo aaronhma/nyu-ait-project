@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { Chip } from "@/components/chip";
 import { formatCents, formatChance, formatClock, formatClose, formatVolume } from "@/lib/markets/format";
 import { poll } from "@/lib/markets/poll";
 import { boardHref } from "@/lib/markets/query";
@@ -13,10 +14,6 @@ import {
   type Board,
   type BoardQuery,
 } from "@/lib/markets/types";
-
-const chip =
-  "rounded-full border border-line px-3 py-1 text-sm text-ink hover:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
-const chipOn = "border-ink bg-ink text-canvas hover:border-ink";
 
 export function MarketsBoard({ initial, query }: { initial: Board; query: BoardQuery }) {
   const [board, setBoard] = useState(initial);
@@ -55,26 +52,16 @@ export function MarketsBoard({ initial, query }: { initial: Board; query: BoardQ
 
       <div className="mt-4 flex flex-wrap gap-2">
         {VENUES.map((venue) => (
-          <Link
-            key={venue}
-            href={boardHref(query, { venue })}
-            className={`${chip} ${query.venue === venue ? chipOn : ""}`}
-            aria-current={query.venue === venue ? "true" : undefined}
-          >
+          <Chip key={venue} href={boardHref(query, { venue })} active={query.venue === venue}>
             {VENUE_LABELS[venue]}
-          </Link>
+          </Chip>
         ))}
       </div>
       <div className="mt-2 flex flex-wrap gap-2">
         {CATEGORIES.map((category) => (
-          <Link
-            key={category}
-            href={boardHref(query, { category })}
-            className={`${chip} ${query.category === category ? chipOn : ""}`}
-            aria-current={query.category === category ? "true" : undefined}
-          >
+          <Chip key={category} href={boardHref(query, { category })} active={query.category === category}>
             {CATEGORY_LABELS[category]}
-          </Link>
+          </Chip>
         ))}
       </div>
 

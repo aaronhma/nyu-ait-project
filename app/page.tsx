@@ -13,7 +13,7 @@ export default function HomePage() {
       </p>
       <Link
         href="/markets"
-        className="mt-8 inline-flex rounded-md bg-accent px-4 py-2.5 text-sm font-medium text-accent-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+        className="pressable mt-8 inline-flex rounded-md bg-accent px-4 py-2.5 text-sm font-medium text-accent-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
       >
         Browse markets
       </Link>

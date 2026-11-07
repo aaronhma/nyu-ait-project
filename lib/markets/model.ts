@@ -1,10 +1,12 @@
 import { marketPath } from "./query";
-import type { Contract, ListedEvent } from "./types";
+import type { Contract, ListedEvent, Tick } from "./types";
 
 type EventDraft = Pick<
   ListedEvent,
   "platform" | "eventId" | "title" | "category" | "series" | "volume" | "contracts"
 >;
+
+const CENT_TICKS: Tick = { start: 0, end: 1, step: 0.01 };
 
 export function chanceOf({ yesBid, yesAsk, last }: Pick<Contract, "yesBid" | "yesAsk" | "last">) {
   if (last != null && last > 0 && last <= 1) return last;
@@ -152,7 +154,24 @@ function kalshiContract(value: unknown): Contract | null {
     openInterest: num(market.open_interest_fp) ?? num(market.open_interest),
     closeTime: str(market.close_time) ?? str(market.close_ts),
     open: !settled && ["", "active", "open", "initialized"].includes(status),
+    settlement: result === "yes" ? 1 : result === "no" ? 0 : null,
+    ticks: kalshiTicks(market.price_ranges),
   };
+}
+
+// Kalshi lists price bands, e.g. 0.1¢ steps below 10¢ and 1¢ steps above.
+function kalshiTicks(value: unknown): Tick[] {
+  const ticks = asArray(value).flatMap((band) => {
+    const record = asRecord(band);
+    const tick = { start: num(record?.start), end: num(record?.end), step: num(record?.step) };
+    return isTick(tick) ? [tick] : [];
+  });
+  return ticks.length > 0 ? ticks : [CENT_TICKS];
+}
+
+function isTick(tick: { start: number | null; end: number | null; step: number | null }): tick is Tick {
+  const { start, end, step } = tick;
+  return start != null && end != null && step != null && start >= 0 && end <= 1 && start < end && step > 0;
 }
 
 function polymarketEvent(value: unknown) {
@@ -194,17 +213,21 @@ function polymarketContract(value: unknown, eventTitle: string): Contract | null
     openInterest: num(market.openInterest),
     closeTime: str(market.endDate) ?? str(market.gameStartTime),
     open: !closed && market.active !== false,
+    settlement: status.includes("RESOLVED") ? polymarketYesPrice(market) : null,
+    ticks: [{ start: 0, end: 1, step: tickSize(market.orderPriceMinTickSize) }],
   };
 }
 
+// The YES ("long") side's own price. `outcomePrices` is ordered long side
+// first, but the `outcomes` labels beside it sometimes read ["No", "Yes"], so
+// looking prices up by label would flip them.
 function polymarketYesPrice(market: Record<string, unknown>) {
-  const outcomes = stringList(market.outcomes);
-  const prices = stringList(market.outcomePrices);
-  if (outcomes && prices) {
-    const yes = outcomes.findIndex((outcome) => outcome.toLowerCase() === "yes");
-    if (yes >= 0) return price(prices[yes]);
-  }
-  return price(longSides(market)[0]?.price);
+  return price(longSides(market)[0]?.price) ?? price(stringList(market.outcomePrices)?.[0]);
+}
+
+function tickSize(value: unknown) {
+  const step = num(value);
+  return step != null && step > 0 && step <= 0.1 ? step : CENT_TICKS.step;
 }
 
 // The market title, unless it only repeats the event title.

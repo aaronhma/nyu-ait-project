@@ -18,12 +18,41 @@ export function formatVolume(value: number | null): string {
   return Math.round(value).toLocaleString("en-US");
 }
 
+const USD = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
+const SIGNED_USD = new Intl.NumberFormat("en-US", {
+  style: "currency",
+  currency: "USD",
+  signDisplay: "exceptZero",
+});
+const COUNT = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
+
+// "$10,694.90", "−$3.00"
+export function formatMoney(value: number | null): string {
+  if (value == null || !Number.isFinite(value)) return "—";
+  return USD.format(value).replace("-", "−");
+}
+
+// Gains and losses: "+$17.00", "−$4.10", and "$0.00" for anything under half a cent.
+export function formatPnl(value: number | null): string {
+  if (value == null || !Number.isFinite(value)) return "—";
+  return SIGNED_USD.format(value).replace("-", "−");
+}
+
+export function formatCount(value: number): string {
+  return COUNT.format(value);
+}
+
 export function formatClose(iso: string | null): string {
   return formatEastern(iso, { month: "short", day: "numeric" });
 }
 
 export function formatClock(iso: string): string {
   return formatEastern(iso, { hour: "numeric", minute: "2-digit", timeZoneName: "short" });
+}
+
+// "Nov 7, 3:02 PM", Eastern time
+export function formatStamp(iso: string): string {
+  return formatEastern(iso, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 }
 
 function formatEastern(iso: string | null, options: Intl.DateTimeFormatOptions) {

@@ -45,3 +45,36 @@ html.auth-sent .auth-email-step {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
+
+/* Buttons feel clickable: a pointer cursor, a slight fade on hover, and a small
+   press when clicked. Every <button> gets this automatically; a link styled as
+   a button opts in with the `pressable` class. Disabled buttons stay still. */
+@utility pressable {
+  cursor: pointer;
+  transition-property: opacity, scale;
+  transition-duration: 150ms;
+
+  &:disabled {
+    cursor: default;
+  }
+
+  /* Touch screens keep :hover after a tap, so only fade where a mouse hovers. */
+  @media (hover: hover) {
+    &:hover:not(:disabled) {
+      opacity: 0.85;
+    }
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    &:active:not(:disabled) {
+      scale: 0.97;
+    }
+  }
+}
+
+@layer base {
+  button,
+  [role="button"] {
+    @apply pressable;
+  }
+}

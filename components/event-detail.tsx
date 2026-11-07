@@ -2,11 +2,23 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { OrderTicket } from "@/components/order-ticket";
 import { formatCents, formatChance, formatClock, formatClose, formatVolume } from "@/lib/markets/format";
 import { poll } from "@/lib/markets/poll";
 import { VENUE_LABELS, type ListedEvent } from "@/lib/markets/types";
+import type { TradingContext } from "@/lib/trading/portfolio";
 
-export function EventDetail({ initial, fetchedAt }: { initial: ListedEvent; fetchedAt: string }) {
+export function EventDetail({
+  initial,
+  fetchedAt,
+  signedIn,
+  trading,
+}: {
+  initial: ListedEvent;
+  fetchedAt: string;
+  signedIn: boolean;
+  trading: TradingContext | null;
+}) {
   const [event, setEvent] = useState(initial);
   const [at, setAt] = useState(fetchedAt);
   const [stale, setStale] = useState(false);
@@ -63,36 +75,39 @@ export function EventDetail({ initial, fetchedAt }: { initial: ListedEvent; fetc
         <Quote label="Chance" value={formatChance(event.chance)} tone="text-ink" />
       </dl>
 
-      <div className="mt-8 overflow-x-auto">
-        <table className="w-full min-w-[640px] border-collapse text-left text-sm">
-          <thead className="text-muted">
-            <tr className="border-b border-line">
-              <th className="py-2 pr-3 font-medium">Outcome</th>
-              <th className="py-2 pr-3 text-right font-medium">Yes bid</th>
-              <th className="py-2 pr-3 text-right font-medium">Yes ask</th>
-              <th className="py-2 pr-3 text-right font-medium">Last</th>
-              <th className="py-2 pr-3 text-right font-medium">Volume</th>
-              {showInterest && <th className="py-2 text-right font-medium">Open interest</th>}
-            </tr>
-          </thead>
-          <tbody>
-            {event.contracts.map((contract) => (
-              <tr key={contract.id} className="border-b border-line">
-                <td className={`py-2.5 pr-3 ${contract.open ? "text-ink" : "text-muted"}`}>
-                  {contract.label}
-                  {!contract.open && <span className="ml-2 text-muted">Closed</span>}
-                </td>
-                <td className="num py-2.5 pr-3 text-right text-bid">{formatCents(contract.yesBid)}</td>
-                <td className="num py-2.5 pr-3 text-right text-ask">{formatCents(contract.yesAsk)}</td>
-                <td className="num py-2.5 pr-3 text-right">{formatCents(contract.last)}</td>
-                <td className="num py-2.5 pr-3 text-right">{formatVolume(contract.volume)}</td>
-                {showInterest && (
-                  <td className="num py-2.5 text-right">{formatVolume(contract.openInterest)}</td>
-                )}
+      <div className="mt-8 grid gap-8 lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-start">
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[640px] border-collapse text-left text-sm">
+            <thead className="text-muted">
+              <tr className="border-b border-line">
+                <th className="py-2 pr-3 font-medium">Outcome</th>
+                <th className="py-2 pr-3 text-right font-medium">Yes bid</th>
+                <th className="py-2 pr-3 text-right font-medium">Yes ask</th>
+                <th className="py-2 pr-3 text-right font-medium">Last</th>
+                <th className="py-2 pr-3 text-right font-medium">Volume</th>
+                {showInterest && <th className="py-2 text-right font-medium">Open interest</th>}
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {event.contracts.map((contract) => (
+                <tr key={contract.id} className="border-b border-line">
+                  <td className={`py-2.5 pr-3 ${contract.open ? "text-ink" : "text-muted"}`}>
+                    {contract.label}
+                    {!contract.open && <span className="ml-2 text-muted">Closed</span>}
+                  </td>
+                  <td className="num py-2.5 pr-3 text-right text-bid">{formatCents(contract.yesBid)}</td>
+                  <td className="num py-2.5 pr-3 text-right text-ask">{formatCents(contract.yesAsk)}</td>
+                  <td className="num py-2.5 pr-3 text-right">{formatCents(contract.last)}</td>
+                  <td className="num py-2.5 pr-3 text-right">{formatVolume(contract.volume)}</td>
+                  {showInterest && (
+                    <td className="num py-2.5 text-right">{formatVolume(contract.openInterest)}</td>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <OrderTicket event={event} signedIn={signedIn} trading={trading} />
       </div>
     </article>
   );

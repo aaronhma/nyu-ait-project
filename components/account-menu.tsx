@@ -16,7 +16,12 @@ export function AccountMenu({ name }: { name: string }) {
       trigger={name.trim().charAt(0).toUpperCase() || "?"}
       triggerClassName="grid size-9 place-items-center rounded-full bg-accent text-sm font-medium text-accent-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
     >
-      <MenuItem>Odds format</MenuItem>
+      <MenuItem>
+        Odds format
+        <span className="ml-auto text-muted">
+          <span>Error</span>
+        </span>
+      </MenuItem>
       <MenuItem onSelect={toggleTheme}>
         Theme
         <span className="ml-auto text-muted">

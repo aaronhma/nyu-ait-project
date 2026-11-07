@@ -2,7 +2,9 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { EventDetail } from "@/components/event-detail";
+import { getCurrentUser } from "@/lib/auth";
 import { loadEvent } from "@/lib/markets/load";
+import { loadTradingContext } from "@/lib/trading/portfolio";
 
 export const dynamic = "force-dynamic";
 
@@ -11,7 +13,7 @@ type Props = { params: Promise<{ platform: string; eventId: string }> };
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { platform, eventId } = await params;
   const event = await loadEvent(platform, eventId).catch(() => null);
-  return { title: `${event ? event.title : "Market"} · Polytrading` };
+  return { title: `${event ? event.title : "Market"} - Polytrading` };
 }
 
 export default async function MarketEventPage({ params }: Props) {
@@ -25,7 +27,7 @@ export default async function MarketEventPage({ params }: Props) {
         <p className="mt-3 max-w-md text-muted">The exchange did not answer. Try again in a moment.</p>
         <Link
           href="/markets"
-          className="mt-6 inline-flex rounded-md bg-accent px-4 py-2 text-sm font-medium text-accent-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+          className="pressable mt-6 inline-flex rounded-md bg-accent px-4 py-2 text-sm font-medium text-accent-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
         >
           Markets
         </Link>
@@ -35,9 +37,17 @@ export default async function MarketEventPage({ params }: Props) {
 
   if (!event) notFound();
 
+  const user = await getCurrentUser();
+  const trading = user ? await loadTradingContext(event.platform, event.eventId) : null;
+
   return (
     <section className="py-6">
-      <EventDetail initial={event} fetchedAt={new Date().toISOString()} />
+      <EventDetail
+        initial={event}
+        fetchedAt={new Date().toISOString()}
+        signedIn={user != null}
+        trading={trading}
+      />
     </section>
   );
 }

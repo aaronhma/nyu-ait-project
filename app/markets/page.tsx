@@ -6,8 +6,8 @@ import { parseBoardQuery } from "@/lib/markets/query";
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
-  title: "Markets · Polytrading",
-  description: "Open Kalshi and Polymarket US events with live yes prices.",
+  title: "Markets - Polytrading",
+  description: "Live Kalshi and Polymarket event contracts.",
 };
 
 export default async function MarketsPage({

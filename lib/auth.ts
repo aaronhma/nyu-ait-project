@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { createClient } from "@/lib/supabase/server";
 import { hasSupabaseEnv } from "@/lib/supabase/env";
 
@@ -6,7 +7,8 @@ export type CurrentUser = {
   username: string | null;
 };
 
-export async function getCurrentUser(): Promise<CurrentUser | null> {
+// Cached per request, so the layout and the page share one lookup.
+export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
   if (!hasSupabaseEnv()) return null;
 
   const supabase = await createClient();
@@ -20,4 +22,4 @@ export async function getCurrentUser(): Promise<CurrentUser | null> {
     .eq("id", id)
     .maybeSingle();
   return { id, username: profile?.username ?? null };
-}
+});

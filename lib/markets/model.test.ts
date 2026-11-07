@@ -189,6 +189,67 @@ describe("polymarket events", () => {
   });
 });
 
+describe("settlement and ticks", () => {
+  it("reads Kalshi results and price bands", () => {
+    const event = parseKalshiEvent({
+      event: {
+        event_ticker: "KXHIGHNY-26NOV05",
+        title: "Highest temperature in NYC",
+        markets: [
+          {
+            ticker: "KXHIGHNY-26NOV05-T60",
+            status: "finalized",
+            result: "yes",
+            price_ranges: [
+              { start: "0.0000", end: "0.1000", step: "0.0010" },
+              { start: "0.1000", end: "0.9000", step: "0.0100" },
+              { start: "0.9000", end: "1.0000", step: "0.0010" },
+            ],
+          },
+          { ticker: "KXHIGHNY-26NOV05-T72", status: "finalized", result: "no" },
+          { ticker: "KXHIGHNY-26NOV05-T80", status: "active", yes_bid_dollars: "0.0100" },
+        ],
+      },
+    });
+    const byId = new Map(event?.contracts.map((contract) => [contract.id, contract]));
+    expect(byId.get("KXHIGHNY-26NOV05-T60")?.settlement).toBe(1);
+    expect(byId.get("KXHIGHNY-26NOV05-T60")?.ticks.map((tick) => tick.step)).toEqual([0.001, 0.01, 0.001]);
+    expect(byId.get("KXHIGHNY-26NOV05-T72")?.settlement).toBe(0);
+    expect(byId.get("KXHIGHNY-26NOV05-T80")?.settlement).toBeNull();
+    expect(byId.get("KXHIGHNY-26NOV05-T80")?.ticks).toEqual([{ start: 0, end: 1, step: 0.01 }]);
+  });
+
+  it("reads Polymarket settlement from the YES side, even when the labels are flipped", () => {
+    // A real resolved market: Polymarket's settlement endpoint reports 1 (YES won),
+    // but `outcomes` lists "No" first, so looking prices up by label says YES lost.
+    const event = parsePolymarketEvent({
+      id: 610035,
+      title: "Bitcoin low in 2026",
+      markets: [
+        {
+          slug: "cpc-btc-hitprice-low-yr-12-31-2026-75k",
+          title: "Below $75,000.00",
+          status: "MARKET_STATUS_RESOLVED",
+          closed: true,
+          active: false,
+          orderPriceMinTickSize: 0.001,
+          outcomes: '["No","Yes"]',
+          outcomePrices: '["1","0"]',
+          marketSides: [
+            { description: "Yes", long: true, price: "1" },
+            { description: "No", long: false, price: "0" },
+          ],
+        },
+      ],
+    });
+    const [contract] = event?.contracts ?? [];
+    expect(contract?.settlement).toBe(1);
+    expect(contract?.last).toBe(1);
+    expect(contract?.open).toBe(false);
+    expect(contract?.ticks).toEqual([{ start: 0, end: 1, step: 0.001 }]);
+  });
+});
+
 function pickLeadFromSearch() {
   const [event] = parseKalshiSearch({
     current_page: [

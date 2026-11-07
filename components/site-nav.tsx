@@ -43,7 +43,7 @@ export function SiteNav({ user }: { user: CurrentUser | null }) {
               <ThemeToggle />
               <Link
                 href="/login"
-                className="rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-accent-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+                className="pressable rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-accent-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
               >
                 Sign in
               </Link>

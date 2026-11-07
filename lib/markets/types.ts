@@ -27,6 +27,9 @@ export type BoardQuery = {
   category: CategoryFilter;
 };
 
+// Limit prices from `start` to `end` must be whole steps of `step` dollars.
+export type Tick = { start: number; end: number; step: number };
+
 export type Contract = {
   id: string;
   label: string;
@@ -37,6 +40,9 @@ export type Contract = {
   openInterest: number | null;
   closeTime: string | null;
   open: boolean;
+  // What one YES contract paid once the market resolved (usually 1 or 0).
+  settlement: number | null;
+  ticks: Tick[];
 };
 
 export type ListedEvent = {
