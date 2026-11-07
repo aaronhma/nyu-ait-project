@@ -1,6 +1,6 @@
 import "server-only";
 
-import { formatCents, formatCount } from "@/lib/markets/format";
+import { formatCents, formatCount, formatOdds, type OddsFormat } from "@/lib/markets/format";
 import { chanceOf } from "@/lib/markets/model";
 import { marketPath } from "@/lib/markets/query";
 import type { Platform } from "@/lib/markets/types";
@@ -83,7 +83,7 @@ export type Portfolio = {
 };
 
 // `requested` is an account id from the URL; anything else shows all accounts.
-export async function loadPortfolio(requested: string | undefined): Promise<Portfolio> {
+export async function loadPortfolio(requested: string | undefined, odds: OddsFormat): Promise<Portfolio> {
   const supabase = await createClient();
   const [accounts, positions, open, history, settlements] = await Promise.all([
     supabase
@@ -177,7 +177,7 @@ export async function loadPortfolio(requested: string | undefined): Promise<Port
       ...listing(order.market),
       id: order.id,
       account: label.get(order.account_id) ?? "",
-      order: describeOrder(order),
+      order: describeOrder(order, odds),
       filled: `${formatCount(order.filled_quantity)} / ${formatCount(order.quantity)}`,
       timeInForce: order.time_in_force.toUpperCase(),
       placedAt: order.created_at,
@@ -188,7 +188,7 @@ export async function loadPortfolio(requested: string | undefined): Promise<Port
           ...listing(order.market),
           id: order.id,
           at: order.created_at,
-          order: describeOrder(order),
+          order: describeOrder(order, odds),
           status: STATUS[order.status],
           group: GROUP[order.status],
           note: order.reject_reason,
@@ -273,10 +273,10 @@ function listing(market: Market): Listing {
 }
 
 // "Buy 10 YES @ 56¢" once filled, "Buy 10 YES @ 56¢ limit" while it rests.
-function describeOrder(order: StoredOrder) {
+function describeOrder(order: StoredOrder, odds: OddsFormat) {
   const what = `${order.action === "buy" ? "Buy" : "Sell"} ${formatCount(order.quantity)} ${order.side.toUpperCase()}`;
-  if (order.average_fill_price != null) return `${what} @ ${formatCents(order.average_fill_price)}`;
-  if (order.price != null) return `${what} @ ${formatCents(order.price)} limit`;
+  if (order.average_fill_price != null) return `${what} @ ${formatOdds(order.average_fill_price, odds)}`;
+  if (order.price != null) return `${what} @ ${formatOdds(order.price, odds)} limit`;
   return `${what} at market`;
 }
 

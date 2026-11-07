@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatCents, formatChance, formatVolume } from "./format";
+import { formatCents, formatChance, formatOdds, formatVolume, limitUnit } from "./format";
 import {
   categoryKey,
   chanceOf,
@@ -18,6 +18,19 @@ describe("prices", () => {
     expect(formatCents(null)).toBe("—");
     expect(formatChance(0.556)).toBe("56%");
     expect(formatVolume(7_418_544)).toBe("7.4M");
+  });
+
+  it("prints a price in each odds format", () => {
+    expect(formatOdds(0.635, "percent")).toBe("63.5%");
+    expect(formatOdds(0.56, "price")).toBe("56¢");
+    expect(formatOdds(0.63, "decimal")).toBe("1.59");
+    expect(formatOdds(0.5, "decimal")).toBe("2.00");
+    expect(formatOdds(0.001, "decimal")).toBe("1,000.00");
+    expect(formatOdds(0, "decimal")).toBe("—");
+    expect(formatOdds(null, "percent")).toBe("—");
+    // Limits are typed in percent or cents, never decimal odds.
+    expect(limitUnit("percent")).toBe("percent");
+    expect(limitUnit("decimal")).toBe("price");
   });
 
   it("uses the last price, then the middle of the quote", () => {

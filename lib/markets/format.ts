@@ -1,7 +1,25 @@
-export function formatCents(price: number | null): string {
+// How a reader sees prices. 0.635 shows as "63.5%" in percent, "63.5¢" as a
+// price, and "1.57" in decimal odds: the payout for each $1 staked.
+export const ODDS_FORMATS = ["percent", "price", "decimal"] as const;
+export type OddsFormat = (typeof ODDS_FORMATS)[number];
+
+const DECIMAL_ODDS = new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+export function formatOdds(price: number | null, format: OddsFormat): string {
   if (price == null || !Number.isFinite(price)) return "—";
+  if (format === "decimal") return price > 0 ? DECIMAL_ODDS.format(1 / price) : "—";
   const cents = Math.round(price * 1000) / 10;
-  return `${Number.isInteger(cents) ? String(cents) : cents.toFixed(1)}¢`;
+  return `${Number.isInteger(cents) ? String(cents) : cents.toFixed(1)}${format === "percent" ? "%" : "¢"}`;
+}
+
+// Limit prices are typed in cents, or in percent when odds show as a percent.
+// The number is the same either way.
+export function limitUnit(format: OddsFormat): OddsFormat {
+  return format === "percent" ? "percent" : "price";
+}
+
+export function formatCents(price: number | null): string {
+  return formatOdds(price, "price");
 }
 
 export function formatChance(price: number | null): string {

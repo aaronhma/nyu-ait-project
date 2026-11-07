@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
 import { Familjen_Grotesk, Spline_Sans_Mono } from "next/font/google";
+import { OddsProvider } from "@/components/odds";
 import { SiteNav } from "@/components/site-nav";
 import { getCurrentUser } from "@/lib/auth";
+import { getOddsFormat } from "@/lib/odds";
 import { themeBoot } from "@/lib/theme-boot";
 import "./globals.css";
 
@@ -27,7 +29,7 @@ export default async function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  const user = await getCurrentUser();
+  const [user, odds] = await Promise.all([getCurrentUser(), getOddsFormat()]);
 
   return (
     <html
@@ -38,17 +40,19 @@ export default async function RootLayout({
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeBoot }} />
       </head>
-      <body className="min-h-full bg-canvas font-sans text-ink antialiased">
+      <body className="min-h-full overflow-x-clip bg-canvas font-sans text-ink antialiased">
         <a
           href="#content"
           className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-10 focus:rounded-md focus:bg-paper focus:px-3 focus:py-2"
         >
           Skip to content
         </a>
-        <SiteNav user={user} />
-        <main id="content" className="mx-auto max-w-5xl px-4 py-6 sm:px-6">
-          {children}
-        </main>
+        <OddsProvider saved={odds}>
+          <SiteNav user={user} />
+          <main id="content" className="mx-auto max-w-5xl px-4 py-6 sm:px-6">
+            {children}
+          </main>
+        </OddsProvider>
       </body>
     </html>
   );

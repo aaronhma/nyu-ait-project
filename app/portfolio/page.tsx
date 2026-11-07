@@ -5,8 +5,9 @@ import type { ReactNode } from "react";
 import { Chip } from "@/components/chip";
 import { AutoRefresh, CancelOrder, ClosePosition, Journal } from "@/components/portfolio";
 import { getCurrentUser } from "@/lib/auth";
-import { formatCents, formatCount, formatMoney, formatPnl, formatStamp } from "@/lib/markets/format";
+import { formatCount, formatMoney, formatOdds, formatPnl, formatStamp } from "@/lib/markets/format";
 import { VENUE_LABELS, type Platform } from "@/lib/markets/types";
+import { getOddsFormat } from "@/lib/odds";
 import { hasSupabaseSecret } from "@/lib/supabase/env";
 import { syncPaper } from "@/lib/trading/paper";
 import { loadPortfolio } from "@/lib/trading/portfolio";
@@ -29,7 +30,8 @@ export default async function PortfolioPage({
   // Fill resting orders and pay out settled markets before showing the book.
   await syncPaper(user.id);
   const { account } = await searchParams;
-  const portfolio = await loadPortfolio(typeof account === "string" ? account : undefined);
+  const odds = await getOddsFormat();
+  const portfolio = await loadPortfolio(typeof account === "string" ? account : undefined, odds);
   const { summary, positions, openOrders } = portfolio;
   const tabs = [{ id: null, label: "All accounts" }, ...portfolio.accounts];
 
@@ -98,8 +100,8 @@ export default async function PortfolioPage({
                 <Cell muted>{position.account}</Cell>
                 <Cell>{position.side.toUpperCase()}</Cell>
                 <Cell numeric>{formatCount(position.quantity)}</Cell>
-                <Cell numeric>{formatCents(position.average)}</Cell>
-                <Cell numeric>{formatCents(position.mark)}</Cell>
+                <Cell numeric>{formatOdds(position.average, odds)}</Cell>
+                <Cell numeric>{formatOdds(position.mark, odds)}</Cell>
                 <Cell numeric>{formatMoney(position.value)}</Cell>
                 <Cell numeric tone={tone(position.pnl)}>
                   {formatPnl(position.pnl)}

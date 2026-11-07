@@ -1,7 +1,6 @@
 import Link from "next/link";
 import type { CurrentUser } from "@/lib/auth";
 import { AccountMenu } from "@/components/account-menu";
-import { ThemeToggle } from "@/components/theme-toggle";
 
 const APP_LINKS = [
   ["/dashboard", "Dashboard"],
@@ -36,19 +35,15 @@ export function SiteNav({ user }: { user: CurrentUser | null }) {
           ))}
         </nav>
         <div className="ml-auto flex items-center gap-3">
-          {user ? (
-            <AccountMenu name={user.username ?? "Account"} />
-          ) : (
-            <>
-              <ThemeToggle />
-              <Link
-                href="/login"
-                className="pressable rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-accent-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
-              >
-                Sign in
-              </Link>
-            </>
+          {!user && (
+            <Link
+              href="/login"
+              className="pressable rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-accent-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+            >
+              Sign in
+            </Link>
           )}
+          <AccountMenu name={user ? (user.username ?? "Account") : null} />
         </div>
       </div>
     </header>

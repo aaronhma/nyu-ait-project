@@ -1,6 +1,6 @@
 import "server-only";
 
-import { formatCents } from "@/lib/markets/format";
+import { formatOdds, limitUnit, type OddsFormat } from "@/lib/markets/format";
 import { loadEvent } from "@/lib/markets/load";
 import type { Contract, ListedEvent, Platform } from "@/lib/markets/types";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -48,7 +48,7 @@ export type OrderRequest = {
   clientOrderId: string;
 };
 
-export async function placePaperOrder(userId: string, input: unknown): Promise<TradeResult> {
+export async function placePaperOrder(userId: string, input: unknown, odds: OddsFormat): Promise<TradeResult> {
   if (!hasSupabaseSecret()) return { error: SETUP };
   const request = parseOrderRequest(input);
   if (typeof request === "string") return { error: request };
@@ -60,13 +60,13 @@ export async function placePaperOrder(userId: string, input: unknown): Promise<T
 
   const limit = request.type === "limit" ? request.limitPrice : null;
   if (limit != null && !isOnTick(contract.ticks, limit)) {
-    return { error: `${formatCents(limit)} is not a price this market trades at.` };
+    return { error: `${formatOdds(limit, limitUnit(odds))} is not a price this market trades at.` };
   }
 
   const now = fillPrice(contract, request.action, request.side);
   const fillsNow = limit == null ? now != null : reaches(request.action, now, limit);
   if (!fillsNow && (limit == null || request.timeInForce === "ioc")) {
-    return { error: noFillMessage(request.action, request.side, now, limit) };
+    return { error: noFillMessage(request.action, request.side, now, limit, odds) };
   }
 
   const price = fillsNow ? now! : limit!;
@@ -93,13 +93,13 @@ export async function placePaperOrder(userId: string, input: unknown): Promise<T
   return {
     ok: true,
     message: fillsNow
-      ? `${request.action === "buy" ? "Bought" : "Sold"} ${what} at ${formatCents(price)}.`
-      : `Your order to ${request.action} ${what} at ${formatCents(price)} is resting. It fills once the market gets there.`,
+      ? `${request.action === "buy" ? "Bought" : "Sold"} ${what} at ${formatOdds(price, odds)}.`
+      : `Your order to ${request.action} ${what} at ${formatOdds(price, odds)} is resting. It fills once the market gets there.`,
   };
 }
 
 // Sells a whole position at the market, replacing any resting sells on it.
-export async function closePaperPosition(userId: string, input: unknown): Promise<TradeResult> {
+export async function closePaperPosition(userId: string, input: unknown, odds: OddsFormat): Promise<TradeResult> {
   if (!hasSupabaseSecret()) return { error: SETUP };
   const { accountId, marketId, side } = (input ?? {}) as Record<string, unknown>;
   if (typeof accountId !== "string" || typeof marketId !== "string" || !UUID.test(accountId) || !UUID.test(marketId)) {
@@ -124,7 +124,7 @@ export async function closePaperPosition(userId: string, input: unknown): Promis
     return { error: "This market is closed, so the position can't be sold. It pays out when the market settles." };
   }
   const price = fillPrice(found.contract, "sell", side);
-  if (price == null) return { error: noFillMessage("sell", side, null, null) };
+  if (price == null) return { error: noFillMessage("sell", side, null, null, odds) };
 
   const error = await placeOrder({
     userId,
@@ -142,7 +142,7 @@ export async function closePaperPosition(userId: string, input: unknown): Promis
     fee: tradingFee(found.event.platform, quantity, price, false),
     cancelRestingSells: true,
   });
-  return error ? { error } : { ok: true, message: `Sold ${quantity} ${side.toUpperCase()} at ${formatCents(price)}.` };
+  return error ? { error } : { ok: true, message: `Sold ${quantity} ${side.toUpperCase()} at ${formatOdds(price, odds)}.` };
 }
 
 export async function cancelPaperOrder(userId: string, orderId: unknown): Promise<TradeResult> {
@@ -268,10 +268,10 @@ async function findContract(
   return event && contract ? { event, contract } : { error: "This market is no longer listed." };
 }
 
-function noFillMessage(action: Action, side: Side, now: number | null, limit: number | null) {
+function noFillMessage(action: Action, side: Side, now: number | null, limit: number | null, odds: OddsFormat) {
   const label = side.toUpperCase();
   if (now == null) return action === "buy" ? `Nobody is selling ${label} right now.` : `Nobody is buying ${label} right now.`;
-  return `Not filled: the best ${label} price is ${formatCents(now)}, past your ${formatCents(limit)} limit.`;
+  return `Not filled: the best ${label} price is ${formatOdds(now, odds)}, past your ${formatOdds(limit, odds)} limit.`;
 }
 
 // Orders and positions point at a row in the shared markets table.

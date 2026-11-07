@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Chip } from "@/components/chip";
-import { formatCents, formatChance, formatClock, formatClose, formatVolume } from "@/lib/markets/format";
+import { useOdds } from "@/components/odds";
+import { formatChance, formatClock, formatClose, formatVolume } from "@/lib/markets/format";
 import { poll } from "@/lib/markets/poll";
 import { boardHref } from "@/lib/markets/query";
 import {
@@ -18,6 +19,7 @@ import {
 export function MarketsBoard({ initial, query }: { initial: Board; query: BoardQuery }) {
   const [board, setBoard] = useState(initial);
   const [stale, setStale] = useState(false);
+  const odds = useOdds();
 
   useEffect(() => {
     setBoard(initial);
@@ -107,10 +109,10 @@ export function MarketsBoard({ initial, query }: { initial: Board; query: BoardQ
                     {event.subtitle && <p className="mt-0.5 text-muted">{event.subtitle}</p>}
                   </td>
                   <td className="num py-3 pr-3 text-right align-top text-bid">
-                    {formatCents(event.yesBid)}
+                    {odds(event.yesBid)}
                   </td>
                   <td className="num py-3 pr-3 text-right align-top text-ask">
-                    {formatCents(event.yesAsk)}
+                    {odds(event.yesAsk)}
                   </td>
                   <td className="py-3 pr-3 align-top">
                     <span className="flex items-center gap-2">

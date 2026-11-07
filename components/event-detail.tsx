@@ -2,8 +2,9 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { useOdds } from "@/components/odds";
 import { OrderTicket } from "@/components/order-ticket";
-import { formatCents, formatChance, formatClock, formatClose, formatVolume } from "@/lib/markets/format";
+import { formatChance, formatClock, formatClose, formatVolume } from "@/lib/markets/format";
 import { poll } from "@/lib/markets/poll";
 import { VENUE_LABELS, type ListedEvent } from "@/lib/markets/types";
 import type { TradingContext } from "@/lib/trading/portfolio";
@@ -22,6 +23,7 @@ export function EventDetail({
   const [event, setEvent] = useState(initial);
   const [at, setAt] = useState(fetchedAt);
   const [stale, setStale] = useState(false);
+  const odds = useOdds();
   const showInterest = event.contracts.some((contract) => contract.openInterest != null);
 
   useEffect(() => {
@@ -70,8 +72,8 @@ export function EventDetail({
       </p>
 
       <dl className="mt-6 grid max-w-xl grid-cols-3 gap-px overflow-hidden rounded-md border border-line bg-line">
-        <Quote label="Yes bid" value={formatCents(event.yesBid)} tone="text-bid" />
-        <Quote label="Yes ask" value={formatCents(event.yesAsk)} tone="text-ask" />
+        <Quote label="Yes bid" value={odds(event.yesBid)} tone="text-bid" />
+        <Quote label="Yes ask" value={odds(event.yesAsk)} tone="text-ask" />
         <Quote label="Chance" value={formatChance(event.chance)} tone="text-ink" />
       </dl>
 
@@ -95,9 +97,9 @@ export function EventDetail({
                     {contract.label}
                     {!contract.open && <span className="ml-2 text-muted">Closed</span>}
                   </td>
-                  <td className="num py-2.5 pr-3 text-right text-bid">{formatCents(contract.yesBid)}</td>
-                  <td className="num py-2.5 pr-3 text-right text-ask">{formatCents(contract.yesAsk)}</td>
-                  <td className="num py-2.5 pr-3 text-right">{formatCents(contract.last)}</td>
+                  <td className="num py-2.5 pr-3 text-right text-bid">{odds(contract.yesBid)}</td>
+                  <td className="num py-2.5 pr-3 text-right text-ask">{odds(contract.yesAsk)}</td>
+                  <td className="num py-2.5 pr-3 text-right">{odds(contract.last)}</td>
                   <td className="num py-2.5 pr-3 text-right">{formatVolume(contract.volume)}</td>
                   {showInterest && (
                     <td className="num py-2.5 text-right">{formatVolume(contract.openInterest)}</td>

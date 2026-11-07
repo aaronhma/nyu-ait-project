@@ -4,7 +4,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { placeOrder } from "@/app/trading/actions";
-import { formatCents, formatCount, formatMoney } from "@/lib/markets/format";
+import { useOddsFormat } from "@/components/odds";
+import { formatCount, formatMoney, formatOdds, limitUnit } from "@/lib/markets/format";
 import type { Contract, ListedEvent, Platform } from "@/lib/markets/types";
 import type { OrderRequest, TradeResult } from "@/lib/trading/paper";
 import type { TradingContext } from "@/lib/trading/portfolio";
@@ -53,6 +54,9 @@ export function OrderTicket({
   const [review, setReview] = useState<OrderRequest | null>(null);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<TradeResult | null>(null);
+  const { format } = useOddsFormat();
+  const odds = (price: number | null) => formatOdds(price, format);
+  const unit = limitUnit(format);
 
   const contract = tradable.find((item) => item.id === contractId) ?? tradable[0];
 
@@ -92,9 +96,9 @@ export function OrderTicket({
   const problem = !quantityOk
     ? `Enter a whole number of contracts, up to ${formatCount(MAX_CONTRACTS)}.`
     : type === "limit" && (limit == null || !Number.isFinite(limit))
-      ? "Enter a limit price in cents, like 56."
+      ? `Enter a limit price in ${unit === "percent" ? "percent" : "cents"}, like 56.`
       : type === "limit" && !isOnTick(contract.ticks, limit!)
-        ? `${formatCents(limit)} is between this market's price steps. Try ${formatCents(snapPrice(contract.ticks, limit!))}.`
+        ? `${formatOdds(limit, unit)} is between this market's price steps. Try ${formatOdds(snapPrice(contract.ticks, limit!), unit)}.`
         : live.price == null
           ? `Nobody is ${action === "buy" ? "selling" : "buying"} ${side.toUpperCase()} right now.`
           : action === "sell" && quantity > heldSide
@@ -150,8 +154,8 @@ export function OrderTicket({
           <dt className="text-muted">Price</dt>
           <dd className="num text-right">
             {review.type === "market"
-              ? `Market, about ${formatCents(quote.price)}`
-              : `${formatCents(review.limitPrice)} limit, ${review.timeInForce === "gtc" ? "good till canceled" : "fill now or cancel"}`}
+              ? `Market, about ${odds(quote.price)}`
+              : `${odds(review.limitPrice)} limit, ${review.timeInForce === "gtc" ? "good till canceled" : "fill now or cancel"}`}
           </dd>
           <Totals action={review.action} gross={quote.gross} fee={quote.fee} quantity={review.quantity} side={review.side} />
         </dl>
@@ -208,7 +212,7 @@ export function OrderTicket({
           onChange={setSide}
           options={(["yes", "no"] as const).map((option) => [
             option,
-            `${option === "yes" ? "Yes" : "No"} ${formatCents(fillPrice(contract, action, option))}`,
+            `${option === "yes" ? "Yes" : "No"} ${odds(fillPrice(contract, action, option))}`,
           ])}
         />
         <Toggle
@@ -223,7 +227,7 @@ export function OrderTicket({
         <div className="grid grid-cols-2 gap-3">
           {type === "limit" && (
             <label className="grid gap-1 text-sm">
-              <span className="text-muted">Limit price (¢)</span>
+              <span className="text-muted">Limit price ({unit === "percent" ? "%" : "¢"})</span>
               <input
                 inputMode="decimal"
                 value={limitText === "" && limit != null ? String(round4(limit * 100)) : limitText}
@@ -293,7 +297,7 @@ export function OrderTicket({
         </button>
         {held.map((holding) => (
           <p key={holding.side} className="text-center text-sm text-muted">
-            You hold {formatCount(holding.quantity)} {holding.side.toUpperCase()} @ {formatCents(holding.average)} (avg)
+            You hold {formatCount(holding.quantity)} {holding.side.toUpperCase()} @ {odds(holding.average)} (avg)
           </p>
         ))}
       </form>
