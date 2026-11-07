@@ -1,22 +1,22 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState } from "react";
 import { sendMagicLink } from "@/app/auth/actions";
-import {
-  PENDING_EMAIL_KEY,
-  parsePendingEmail,
-  serializePendingEmail,
-} from "@/lib/pending-email";
+import { forgetPendingEmail, loadPendingEmail, savePendingEmail } from "@/lib/pending-email";
 
 const RESEND_MS = 60_000;
 
-export function AuthForm({
-  setupError,
-  nextPath,
-}: {
-  setupError?: string;
-  nextPath: string;
-}) {
+const textButton =
+  "text-sm text-muted underline-offset-4 hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
+
+// While a link is pending, `auth-sent` on <html> hides the email step. The boot
+// script sets it before paint, so a refresh does not flash the email form.
+function startOver() {
+  forgetPendingEmail();
+  document.documentElement.classList.remove("auth-sent");
+}
+
+export function AuthForm({ setupError, nextPath }: { setupError?: string; nextPath: string }) {
   const [step, setStep] = useState<"email" | "sent">("email");
   const [email, setEmail] = useState("");
   const [sentAt, setSentAt] = useState(0);
@@ -25,17 +25,14 @@ export function AuthForm({
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
-    // The address stays in this tab only. A refresh restores the "check your
-    // email" step without putting the address in the URL.
-    const saved = parsePendingEmail(readStorage(), Date.now());
+    // A refresh restores the "check your email" step without putting the address in the URL.
+    const saved = loadPendingEmail(Date.now());
     if (saved) {
-      const raw = readStorage();
-      setEmail(saved);
-      setSentAt(raw ? readSentAt(raw) : 0);
+      setEmail(saved.email);
+      setSentAt(saved.sentAt);
       setStep("sent");
     } else {
-      clearStorage();
-      document.documentElement.classList.remove("auth-sent");
+      startOver();
     }
   }, []);
 
@@ -46,6 +43,11 @@ export function AuthForm({
   }, [step]);
 
   const waitSeconds = Math.max(0, Math.ceil((RESEND_MS - (now - sentAt)) / 1000));
+  const errorMessage = error && (
+    <p role="alert" className="text-sm text-ask">
+      {error}
+    </p>
+  );
 
   async function send(address: string) {
     setBusy(true);
@@ -54,16 +56,15 @@ export function AuthForm({
     setBusy(false);
     if ("error" in result) {
       setError(result.error);
-      return false;
+      return;
     }
     const stamped = Date.now();
     const normalized = address.trim().toLowerCase();
-    writeStorage(normalized, stamped);
+    if (savePendingEmail(normalized, stamped)) document.documentElement.classList.add("auth-sent");
     setEmail(normalized);
     setSentAt(stamped);
     setNow(stamped);
     setStep("sent");
-    return true;
   }
 
   if (step === "email") {
@@ -71,7 +72,7 @@ export function AuthForm({
       <form
         className="auth-email-step mt-8 grid gap-4"
         noValidate
-        onSubmit={(event: FormEvent<HTMLFormElement>) => {
+        onSubmit={(event) => {
           event.preventDefault();
           void send(email);
         }}
@@ -95,11 +96,7 @@ export function AuthForm({
             className="rounded-md border border-line bg-paper px-3 py-2.5 text-base text-ink outline-none focus-visible:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
           />
         </label>
-        {error ? (
-          <p role="alert" className="text-sm text-ask">
-            {error}
-          </p>
-        ) : null}
+        {errorMessage}
         <button
           type="submit"
           disabled={busy}
@@ -116,28 +113,21 @@ export function AuthForm({
       <p className="text-sm leading-relaxed text-muted">
         Check <span className="text-ink">{email}</span> for a sign-in link.
       </p>
-      {error ? (
-        <p role="alert" className="text-sm text-ask">
-          {error}
-        </p>
-      ) : null}
+      {errorMessage}
       <div className="flex flex-wrap gap-x-4 gap-y-2">
         <button
           type="button"
           disabled={busy || waitSeconds > 0}
-          className="text-sm text-muted underline-offset-4 hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-50"
-          onClick={() => {
-            void send(email);
-          }}
+          className={`${textButton} disabled:opacity-50`}
+          onClick={() => void send(email)}
         >
           {waitSeconds > 0 ? `Resend link in ${waitSeconds}s` : "Resend link"}
         </button>
         <button
           type="button"
-          className="text-sm text-muted underline-offset-4 hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+          className={textButton}
           onClick={() => {
-            clearStorage();
-            document.documentElement.classList.remove("auth-sent");
+            startOver();
             setStep("email");
             setError(null);
           }}
@@ -147,39 +137,4 @@ export function AuthForm({
       </div>
     </div>
   );
-}
-
-function readStorage() {
-  try {
-    return sessionStorage.getItem(PENDING_EMAIL_KEY);
-  } catch {
-    return null;
-  }
-}
-
-function readSentAt(raw: string) {
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object" || !("sentAt" in parsed)) return 0;
-    return typeof parsed.sentAt === "number" ? parsed.sentAt : 0;
-  } catch {
-    return 0;
-  }
-}
-
-function writeStorage(email: string, sentAt: number) {
-  try {
-    sessionStorage.setItem(PENDING_EMAIL_KEY, serializePendingEmail(email, sentAt));
-    document.documentElement.classList.add("auth-sent");
-  } catch {
-    // Private mode can block storage. The sent step still works until refresh.
-  }
-}
-
-function clearStorage() {
-  try {
-    sessionStorage.removeItem(PENDING_EMAIL_KEY);
-  } catch {
-    // The in-memory step still resets.
-  }
 }

@@ -1,0 +1,43 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { EventDetail } from "@/components/event-detail";
+import { loadEvent } from "@/lib/markets/load";
+
+export const dynamic = "force-dynamic";
+
+type Props = { params: Promise<{ platform: string; eventId: string }> };
+
+export async function generateMetadata({ params }: Props): Promise<Metadata> {
+  const { platform, eventId } = await params;
+  const event = await loadEvent(platform, eventId).catch(() => null);
+  return { title: `${event ? event.title : "Market"} · Polytrading` };
+}
+
+export default async function MarketEventPage({ params }: Props) {
+  const { platform, eventId } = await params;
+  const event = await loadEvent(platform, eventId).catch(() => "unavailable" as const);
+
+  if (event === "unavailable") {
+    return (
+      <section className="py-6">
+        <h1 className="text-3xl font-semibold tracking-tight">Market unavailable</h1>
+        <p className="mt-3 max-w-md text-muted">The exchange did not answer. Try again in a moment.</p>
+        <Link
+          href="/markets"
+          className="mt-6 inline-flex rounded-md bg-accent px-4 py-2 text-sm font-medium text-accent-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+        >
+          Markets
+        </Link>
+      </section>
+    );
+  }
+
+  if (!event) notFound();
+
+  return (
+    <section className="py-6">
+      <EventDetail initial={event} fetchedAt={new Date().toISOString()} />
+    </section>
+  );
+}

@@ -1,0 +1,147 @@
+import "server-only";
+
+import { cached } from "./cache";
+import {
+  interleave,
+  matchesQuery,
+  parseKalshiEvent,
+  parseKalshiSearch,
+  parsePolymarketEvent,
+  parsePolymarketList,
+} from "./model";
+import { isEventId, isPlatform } from "./query";
+import type { Board, BoardQuery, CategoryFilter, ListedEvent, Platform } from "./types";
+
+const KALSHI_TRADE = "https://external-api.kalshi.com/trade-api/v2";
+// The documented trade API cannot sort or search by text. This is the public
+// catalog Kalshi's own site searches, and it already includes yes prices.
+const KALSHI_SEARCH = "https://api.elections.kalshi.com/v1/search/series";
+const POLY_GATEWAY = "https://gateway.polymarket.us";
+const PAGE = "12";
+
+const KALSHI_CATEGORIES: Record<CategoryFilter, string[]> = {
+  all: [],
+  politics: ["Politics", "Elections"],
+  economics: ["Economics"],
+  sports: ["Sports"],
+  crypto: ["Crypto"],
+  culture: ["Entertainment"],
+  climate: ["Climate and Weather"],
+};
+
+const POLY_CATEGORIES: Record<CategoryFilter, string[]> = {
+  all: [],
+  politics: ["politics"],
+  economics: ["macro", "finance"],
+  sports: ["sports"],
+  crypto: ["crypto"],
+  culture: ["culture"],
+  climate: ["climate", "weather"],
+};
+
+export function loadBoard(query: BoardQuery) {
+  const key = `board:${query.venue}:${query.category}:${query.q.toLowerCase()}`;
+  return cached(key, 12_000, () => fetchBoard(query));
+}
+
+// Null for an unknown platform, a malformed id, or an event the exchange does not list.
+export function loadEvent(platform: string, eventId: string): Promise<ListedEvent | null> {
+  if (!isPlatform(platform) || !isEventId(platform, eventId)) return Promise.resolve(null);
+  return cached(`event:${platform}:${eventId}`, 8_000, () => fetchEvent(platform, eventId));
+}
+
+async function fetchBoard(query: BoardQuery): Promise<Board> {
+  const [kalshi, poly] = await Promise.all([
+    settle("Kalshi", query.venue === "polymarketus" ? null : loadKalshi(query)),
+    settle("Polymarket US", query.venue === "kalshi" ? null : loadPolymarket(query)),
+  ]);
+  const inCategory = (event: ListedEvent) =>
+    query.category === "all" || event.categoryKey === query.category;
+  // Kalshi searched by text already. Polymarket's search is looser, so check the words here.
+  const events = interleave(
+    kalshi.events.filter(inCategory),
+    poly.events.filter((event) => inCategory(event) && matchesQuery(event, query.q)),
+  );
+
+  return {
+    events: events.slice(0, 36),
+    fetchedAt: new Date().toISOString(),
+    errors: [kalshi.error, poly.error].filter((error): error is string => Boolean(error)),
+  };
+}
+
+// A venue that fails or is filtered out adds no events, and a failure adds an error.
+async function settle(
+  label: string,
+  task: Promise<ListedEvent[]> | null,
+): Promise<{ events: ListedEvent[]; error: string | null }> {
+  try {
+    return { events: (await task) ?? [], error: null };
+  } catch {
+    return { events: [], error: `${label} did not answer.` };
+  }
+}
+
+async function loadKalshi(query: BoardQuery) {
+  const categories = KALSHI_CATEGORIES[query.category];
+  if (categories.length < 2) return kalshiSearch(query.q, categories[0]);
+
+  const pages = await Promise.all(categories.map((category) => kalshiSearch(query.q, category)));
+  const events = pages.flat();
+  // An event can be listed under more than one category. Keep the first copy.
+  return events
+    .filter((event, index) => events.findIndex((other) => other.eventId === event.eventId) === index)
+    .sort((left, right) => (right.volume ?? 0) - (left.volume ?? 0));
+}
+
+async function kalshiSearch(q: string, category?: string) {
+  const payload = await getJson(KALSHI_SEARCH, {
+    status: "open",
+    page_size: PAGE,
+    query: q,
+    category,
+  });
+  return parseKalshiSearch(payload).filter((event) => event.open);
+}
+
+async function loadPolymarket({ q, category }: BoardQuery) {
+  const payload = q
+    ? await getJson(`${POLY_GATEWAY}/v1/search`, { query: q, limit: PAGE })
+    : await getJson(`${POLY_GATEWAY}/v1/events`, {
+        limit: PAGE,
+        active: "true",
+        closed: "false",
+        orderBy: "volume",
+        orderDirection: "desc",
+        categories: POLY_CATEGORIES[category],
+      });
+  return parsePolymarketList(payload).filter((event) => event.open);
+}
+
+async function fetchEvent(platform: Platform, eventId: string) {
+  const id = encodeURIComponent(eventId);
+  if (platform === "kalshi") {
+    return parseKalshiEvent(
+      await getJson(`${KALSHI_TRADE}/events/${id}`, { with_nested_markets: "true" }),
+    );
+  }
+  return parsePolymarketEvent(await getJson(`${POLY_GATEWAY}/v1/events/${id}`));
+}
+
+// Empty and missing params are left out. A list repeats its key. A 404 is null.
+async function getJson(base: string, params: Record<string, string | string[] | undefined> = {}) {
+  const url = new URL(base);
+  for (const [key, value] of Object.entries(params)) {
+    for (const item of Array.isArray(value) ? value : [value]) {
+      if (item) url.searchParams.append(key, item);
+    }
+  }
+  const response = await fetch(url, {
+    headers: { accept: "application/json", "user-agent": "polytrading" },
+    cache: "no-store",
+    signal: AbortSignal.timeout(12_000),
+  });
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return response.json() as Promise<unknown>;
+}

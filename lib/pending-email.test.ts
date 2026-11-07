@@ -9,7 +9,7 @@ const now = Date.parse("2026-11-05T18:00:00Z");
 describe("parsePendingEmail", () => {
   it("returns the address saved after a code is sent", () => {
     const raw = serializePendingEmail("Ada@Example.com", now - 1000);
-    expect(parsePendingEmail(raw, now)).toBe("ada@example.com");
+    expect(parsePendingEmail(raw, now)).toEqual({ email: "ada@example.com", sentAt: now - 1000 });
   });
 
   it("drops an expired code so a later refresh starts clean", () => {

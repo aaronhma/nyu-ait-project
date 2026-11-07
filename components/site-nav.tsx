@@ -16,6 +16,9 @@ const linkClass =
   "rounded-sm text-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
 
 export function SiteNav({ user }: { user: CurrentUser | null }) {
+  // Visitors only get the public markets page.
+  const links = APP_LINKS.filter(([href]) => user || href === "/markets");
+
   return (
     <header className="border-b border-line bg-paper">
       <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-x-5 gap-y-2 px-4 py-3 sm:px-6">
@@ -26,17 +29,11 @@ export function SiteNav({ user }: { user: CurrentUser | null }) {
           Polytrading
         </Link>
         <nav className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
-          {user ? (
-            APP_LINKS.map(([href, label]) => (
-              <Link key={href} href={href} className={linkClass}>
-                {label}
-              </Link>
-            ))
-          ) : (
-            <Link href="/markets" className={linkClass}>
-              Markets
+          {links.map(([href, label]) => (
+            <Link key={href} href={href} className={linkClass}>
+              {label}
             </Link>
-          )}
+          ))}
         </nav>
         <div className="ml-auto flex items-center gap-3">
           {user ? (

@@ -8,6 +8,9 @@ npm-debug.log*
 *.pem
 *.key
 
+# build output
 .next/
 out/
+tsconfig.tsbuildinfo
+
 .DS_Store

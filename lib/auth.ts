@@ -19,9 +19,5 @@ export async function getCurrentUser(): Promise<CurrentUser | null> {
     .select("username")
     .eq("id", id)
     .maybeSingle();
-
-  return {
-    id,
-    username: profile?.username ?? null,
-  };
+  return { id, username: profile?.username ?? null };
 }

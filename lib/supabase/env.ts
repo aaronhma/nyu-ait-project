@@ -1,3 +1,5 @@
+export const MISSING_SUPABASE_ENV = "Add your Supabase URL and publishable key to .env.local.";
+
 export function hasSupabaseEnv() {
   return Boolean(
     process.env.NEXT_PUBLIC_SUPABASE_URL &&

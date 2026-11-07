@@ -10,7 +10,7 @@ import {
   type ReactNode,
 } from "react";
 
-const MenuContext = createContext<(() => void) | null>(null);
+const CloseMenu = createContext<(() => void) | null>(null);
 
 export function Menu({
   label,
@@ -27,11 +27,12 @@ export function Menu({
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
-  const wasOpen = useRef(false);
   const menuId = useId();
 
   useEffect(() => {
     if (!open) return;
+    const trigger = triggerRef.current;
+    menuRef.current?.querySelector<HTMLButtonElement>("[role='menuitem']")?.focus();
 
     function onPointerDown(event: PointerEvent) {
       if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
@@ -46,20 +47,13 @@ export function Menu({
     return () => {
       document.removeEventListener("pointerdown", onPointerDown);
       document.removeEventListener("keydown", onKeyDown);
+      // Closing hands focus back to the button that opened the menu.
+      trigger?.focus();
     };
   }, [open]);
 
-  useEffect(() => {
-    if (open) {
-      menuRef.current?.querySelector<HTMLButtonElement>("[role='menuitem']")?.focus();
-    } else if (wasOpen.current) {
-      triggerRef.current?.focus();
-    }
-    wasOpen.current = open;
-  }, [open]);
-
   return (
-    <MenuContext.Provider value={() => setOpen(false)}>
+    <CloseMenu.Provider value={() => setOpen(false)}>
       <div ref={rootRef} className="relative">
         <button
           ref={triggerRef}
@@ -73,7 +67,7 @@ export function Menu({
         >
           {trigger}
         </button>
-        {open ? (
+        {open && (
           <div
             ref={menuRef}
             id={menuId}
@@ -81,37 +75,27 @@ export function Menu({
             aria-label={label}
             className="absolute right-0 z-20 mt-2 min-w-48 rounded-md border border-line bg-paper p-1"
             onKeyDown={(event) => {
-              const items = [
-                ...event.currentTarget.querySelectorAll<HTMLButtonElement>(
-                  "[role='menuitem']",
-                ),
-              ];
-              const index = items.indexOf(document.activeElement as HTMLButtonElement);
               if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
               event.preventDefault();
-              const next =
-                event.key === "ArrowDown"
-                  ? items[(index + 1) % items.length]
-                  : items[(index - 1 + items.length) % items.length];
-              next?.focus();
+              const items = [
+                ...event.currentTarget.querySelectorAll<HTMLButtonElement>("[role='menuitem']"),
+              ];
+              const index = items.indexOf(document.activeElement as HTMLButtonElement);
+              const step = event.key === "ArrowDown" ? 1 : -1;
+              items[(index + step + items.length) % items.length]?.focus();
             }}
           >
             {children}
           </div>
-        ) : null}
+        )}
       </div>
-    </MenuContext.Provider>
+    </CloseMenu.Provider>
   );
 }
 
-export function MenuItem({
-  children,
-  onSelect,
-}: {
-  children: ReactNode;
-  onSelect?: () => void;
-}) {
-  const close = useContext(MenuContext);
+// An item without `onSelect` leaves the menu open.
+export function MenuItem({ children, onSelect }: { children: ReactNode; onSelect?: () => void }) {
+  const close = useContext(CloseMenu);
 
   return (
     <button
@@ -119,8 +103,9 @@ export function MenuItem({
       role="menuitem"
       className="flex w-full items-center gap-3 rounded-sm px-3 py-2 text-left text-sm text-ink hover:bg-canvas focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
       onClick={() => {
-        onSelect?.();
-        if (onSelect) close?.();
+        if (!onSelect) return;
+        onSelect();
+        close?.();
       }}
     >
       {children}

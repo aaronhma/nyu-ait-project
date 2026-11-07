@@ -21,33 +21,21 @@ export async function GET(request: Request) {
 
   const code = url.searchParams.get("code");
   const tokenHash = url.searchParams.get("token_hash");
-  const type = url.searchParams.get("type");
+  const type = url.searchParams.get("type") as EmailOtpType | null; // checked against OTP_TYPES
 
-  let errorMessage = "The sign-in link is invalid or expired.";
-
+  let error: { message: string } | null = { message: "The sign-in link is invalid or expired." };
   if (code) {
-    const { error } = await supabase.auth.exchangeCodeForSession(code);
-    if (!error) return finish(url.origin, next, cookieStore);
-    errorMessage = error.message;
-  } else if (tokenHash && type && OTP_TYPES.has(type as EmailOtpType)) {
-    const { error } = await supabase.auth.verifyOtp({
-      token_hash: tokenHash,
-      type: type as EmailOtpType,
-    });
-    if (!error) return finish(url.origin, next, cookieStore);
-    errorMessage = error.message;
+    ({ error } = await supabase.auth.exchangeCodeForSession(code));
+  } else if (tokenHash && type && OTP_TYPES.has(type)) {
+    ({ error } = await supabase.auth.verifyOtp({ token_hash: tokenHash, type }));
+  }
+
+  if (!error) {
+    cookieStore.set(AUTH_NEXT_COOKIE, "", { path: "/", maxAge: 0 });
+    return NextResponse.redirect(new URL(next, url.origin));
   }
 
   const login = new URL("/login", url.origin);
-  login.searchParams.set("error", errorMessage);
+  login.searchParams.set("error", error.message);
   return NextResponse.redirect(login);
-}
-
-function finish(
-  origin: string,
-  next: string,
-  cookieStore: Awaited<ReturnType<typeof cookies>>,
-) {
-  cookieStore.set(AUTH_NEXT_COOKIE, "", { path: "/", maxAge: 0 });
-  return NextResponse.redirect(new URL(next, origin));
 }

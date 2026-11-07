@@ -1,0 +1,236 @@
+import { describe, expect, it } from "vitest";
+import { formatCents, formatChance, formatVolume } from "./format";
+import {
+  categoryKey,
+  chanceOf,
+  interleave,
+  matchesQuery,
+  parseKalshiEvent,
+  parseKalshiSearch,
+  parsePolymarketEvent,
+} from "./model";
+import { isEventId, marketPath, parseBoardQuery } from "./query";
+
+describe("prices", () => {
+  it("prints cents and a whole-number chance", () => {
+    expect(formatCents(0.56)).toBe("56¢");
+    expect(formatCents(0.231)).toBe("23.1¢");
+    expect(formatCents(null)).toBe("—");
+    expect(formatChance(0.556)).toBe("56%");
+    expect(formatVolume(7_418_544)).toBe("7.4M");
+  });
+
+  it("uses the last price, then the middle of the quote", () => {
+    expect(chanceOf({ yesBid: 0.55, yesAsk: 0.57, last: 0.56 })).toBe(0.56);
+    expect(chanceOf({ yesBid: 0.26, yesAsk: 0.3, last: 0 })).toBeCloseTo(0.28);
+    expect(chanceOf({ yesBid: null, yesAsk: null, last: null })).toBeNull();
+  });
+});
+
+describe("kalshi events", () => {
+  it("keeps the event ticker and the leading yes price", () => {
+    const [event] = parseKalshiSearch({
+      current_page: [
+        {
+          event_ticker: "KXNBAGAME-26NOV08MIASAC",
+          event_title: "Miami vs Sacramento",
+          category: "Sports",
+          series_ticker: "KXNBAGAME",
+          recent_volume: 1840,
+          markets: [
+            {
+              ticker: "KXNBAGAME-26NOV08MIASAC-SAC",
+              yes_subtitle: "Sacramento",
+              yes_bid_dollars: "0.2600",
+              yes_ask_dollars: "0.3000",
+              last_price_dollars: "0.3100",
+              volume: 70,
+              close_ts: "2026-11-11T02:00:00Z",
+            },
+            {
+              ticker: "KXNBAGAME-26NOV08MIASAC-MIA",
+              yes_subtitle: "Miami",
+              yes_bid_dollars: "0.7300",
+              yes_ask_dollars: "0.7600",
+              last_price_dollars: "0.7800",
+              volume: 14,
+              close_ts: "2026-11-11T02:00:00Z",
+              result: "",
+            },
+          ],
+        },
+      ],
+    });
+
+    expect(event?.eventId).toBe("KXNBAGAME-26NOV08MIASAC");
+    expect(event?.href).toBe("/markets/kalshi/KXNBAGAME-26NOV08MIASAC");
+    expect(event?.subtitle).toBe("Miami");
+    expect(event?.chance).toBe(0.78);
+    expect(pickLeadFromSearch()).toBe("72° or above");
+    expect(event?.volume).toBe(1840);
+    expect(event?.categoryKey).toBe("sports");
+  });
+
+  it("reads a single event from the trade API and skips settled contracts", () => {
+    const event = parseKalshiEvent({
+      event: {
+        event_ticker: "KXFEDDECISION-26DEC",
+        title: "Fed decision in December?",
+        category: "Economics",
+        series_ticker: "KXFEDDECISION",
+        markets: [
+          {
+            ticker: "KXFEDDECISION-26DEC-H",
+            yes_sub_title: "Hold",
+            status: "active",
+            yes_bid_dollars: "0.7100",
+            yes_ask_dollars: "0.7300",
+            last_price_dollars: "0.7200",
+            volume_24h_fp: "1200.00",
+            open_interest_fp: "400.00",
+          },
+          {
+            ticker: "KXFEDDECISION-26DEC-C",
+            yes_sub_title: "Cut",
+            status: "finalized",
+            result: "no",
+            yes_bid: 0,
+            yes_ask: 100,
+          },
+        ],
+      },
+    });
+
+    expect(event?.open).toBe(true);
+    expect(event?.contracts.find((contract) => contract.id.endsWith("-C"))?.open).toBe(false);
+    expect(event?.yesBid).toBe(0.71);
+    expect(event?.categoryKey).toBe("economics");
+  });
+
+  it("drops combo events", () => {
+    expect(
+      parseKalshiSearch({
+        current_page: [
+          {
+            event_ticker: "KXMVECROSSCATEGORY-ABC",
+            event_title: "Combo",
+            markets: [{ ticker: "KXMVECROSSCATEGORY-ABC-1", yes_bid_dollars: "0.4000" }],
+          },
+        ],
+      }),
+    ).toEqual([]);
+  });
+});
+
+describe("polymarket events", () => {
+  it("uses the numeric event id", () => {
+    const event = parsePolymarketEvent({
+      event: {
+        id: "122355",
+        title: "Fed Decision in December",
+        category: "macro",
+        seriesSlug: "fed",
+        markets: [
+          {
+            slug: "fed-hold",
+            title: "Hold",
+            active: true,
+            closed: false,
+            status: "MARKET_STATUS_OPEN",
+            bestBidQuote: { value: "0.6100", currency: "USD" },
+            bestAskQuote: { value: "0.6300", currency: "USD" },
+          },
+        ],
+      },
+    });
+
+    expect(event?.href).toBe("/markets/polymarketus/122355");
+    expect(event?.subtitle).toBe("Hold");
+    expect(event?.yesBid).toBe(0.61);
+    expect(event?.chance).toBeCloseTo(0.62);
+    expect(event?.categoryKey).toBe("economics");
+    expect(event && matchesQuery(event, "fed")).toBe(true);
+    expect(event && matchesQuery(event, "coria")).toBe(false);
+    const implied = parsePolymarketEvent({
+      id: 124116,
+      title: "Fed Funds Rate at the End of 2027?",
+      category: "macro",
+      markets: [
+        {
+          slug: "above-325",
+          title: "3.25% Or Above",
+          active: true,
+          outcomes: ["Yes", "No"],
+          outcomePrices: ["0.6400", "0.3600"],
+        },
+      ],
+    });
+    expect(implied?.chance).toBe(0.64);
+    expect(implied?.yesBid).toBeNull();
+  });
+
+  it("does not treat a name that starts with the same letters as a match", () => {
+    const event = parsePolymarketEvent({
+      id: 9,
+      title: "Federico Coria vs Valerio Aboian",
+      category: "sports",
+      markets: [
+        {
+          slug: "coria",
+          title: "Federico Coria",
+          active: true,
+          bestBidQuote: { value: "0.4600" },
+          bestAskQuote: { value: "0.4700" },
+        },
+      ],
+    });
+    expect(event && matchesQuery(event, "fed")).toBe(false);
+    expect(event && matchesQuery(event, "coria")).toBe(true);
+  });
+});
+
+function pickLeadFromSearch() {
+  const [event] = parseKalshiSearch({
+    current_page: [
+      {
+        event_ticker: "KXHIGHNY-26NOV05",
+        event_title: "Highest temperature in NYC",
+        category: "Climate and Weather",
+        markets: [
+          {
+            ticker: "KXHIGHNY-26NOV05-T60",
+            yes_subtitle: "60° or above",
+            yes_bid_dollars: "0.9900",
+            yes_ask_dollars: "1.0000",
+            last_price_dollars: "0.9900",
+          },
+          {
+            ticker: "KXHIGHNY-26NOV05-T72",
+            yes_subtitle: "72° or above",
+            yes_bid_dollars: "0.5400",
+            yes_ask_dollars: "0.5600",
+            last_price_dollars: "0.5500",
+          },
+        ],
+      },
+    ],
+  });
+  return event?.subtitle;
+}
+
+describe("board query", () => {
+  it("rejects unknown filters and unsafe ids", () => {
+    expect(parseBoardQuery({ q: "  Fed  ", venue: "nope", category: "sports" })).toEqual({
+      q: "Fed",
+      venue: "all",
+      category: "sports",
+    });
+    expect(isEventId("polymarketus", "122355")).toBe(true);
+    expect(isEventId("polymarketus", "fed-decision")).toBe(false);
+    expect(isEventId("kalshi", "KXHIGHNY-26OCT28")).toBe(true);
+    expect(isEventId("kalshi", "../etc")).toBe(false);
+    expect(marketPath("kalshi", "KXHIGHNY-26OCT28")).toBe("/markets/kalshi/KXHIGHNY-26OCT28");
+    expect(categoryKey("Climate and Weather")).toBe("climate");
+    expect(interleave(["a"], ["b", "c"])).toEqual(["a", "b", "c"]);
+  });
+});
