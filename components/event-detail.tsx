@@ -4,27 +4,33 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useOdds } from "@/components/odds";
 import { OrderTicket } from "@/components/order-ticket";
+import { useEventWatch, WatchMenu } from "@/components/watch-menu";
 import { formatChance, formatClock, formatClose, formatVolume } from "@/lib/markets/format";
 import { poll } from "@/lib/markets/poll";
 import { VENUE_LABELS, type ListedEvent } from "@/lib/markets/types";
 import type { TradingContext } from "@/lib/trading/portfolio";
+import type { EventWatch } from "@/lib/watchlists/store";
 
 export function EventDetail({
   initial,
   fetchedAt,
   signedIn,
   trading,
+  watchInitial,
 }: {
   initial: ListedEvent;
   fetchedAt: string;
   signedIn: boolean;
   trading: TradingContext | null;
+  // Null for visitors, who have no watchlists.
+  watchInitial: EventWatch | null;
 }) {
   const [event, setEvent] = useState(initial);
   const [at, setAt] = useState(fetchedAt);
   const [stale, setStale] = useState(false);
   const odds = useOdds();
   const showInterest = event.contracts.some((contract) => contract.openInterest != null);
+  const watch = useEventWatch(event, watchInitial);
 
   useEffect(() => {
     setEvent(initial);
@@ -87,7 +93,12 @@ export function EventDetail({
                 <th className="py-2 pr-3 text-right font-medium">Yes ask</th>
                 <th className="py-2 pr-3 text-right font-medium">Last</th>
                 <th className="py-2 pr-3 text-right font-medium">Volume</th>
-                {showInterest && <th className="py-2 text-right font-medium">Open interest</th>}
+                {showInterest && <th className="py-2 pr-3 text-right font-medium">Open interest</th>}
+                {watchInitial && (
+                  <th className="py-2 text-right font-medium">
+                    <span className="sr-only">Watchlists</span>
+                  </th>
+                )}
               </tr>
             </thead>
             <tbody>
@@ -102,7 +113,12 @@ export function EventDetail({
                   <td className="num py-2.5 pr-3 text-right">{odds(contract.last)}</td>
                   <td className="num py-2.5 pr-3 text-right">{formatVolume(contract.volume)}</td>
                   {showInterest && (
-                    <td className="num py-2.5 text-right">{formatVolume(contract.openInterest)}</td>
+                    <td className="num py-2.5 pr-3 text-right">{formatVolume(contract.openInterest)}</td>
+                  )}
+                  {watchInitial && (
+                    <td className="py-1.5 text-right">
+                      <WatchMenu contract={contract} watch={watch} />
+                    </td>
                   )}
                 </tr>
               ))}

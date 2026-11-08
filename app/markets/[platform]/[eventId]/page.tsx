@@ -5,6 +5,7 @@ import { EventDetail } from "@/components/event-detail";
 import { getCurrentUser } from "@/lib/auth";
 import { loadEvent } from "@/lib/markets/load";
 import { loadTradingContext } from "@/lib/trading/portfolio";
+import { loadEventWatch } from "@/lib/watchlists/store";
 
 export const dynamic = "force-dynamic";
 
@@ -38,7 +39,12 @@ export default async function MarketEventPage({ params }: Props) {
   if (!event) notFound();
 
   const user = await getCurrentUser();
-  const trading = user ? await loadTradingContext(event.platform, event.eventId) : null;
+  const [trading, watch] = user
+    ? await Promise.all([
+        loadTradingContext(event.platform, event.eventId),
+        loadEventWatch(event.platform, event.eventId),
+      ])
+    : [null, null];
 
   return (
     <section className="py-6">
@@ -47,6 +53,7 @@ export default async function MarketEventPage({ params }: Props) {
         fetchedAt={new Date().toISOString()}
         signedIn={user != null}
         trading={trading}
+        watchInitial={watch}
       />
     </section>
   );

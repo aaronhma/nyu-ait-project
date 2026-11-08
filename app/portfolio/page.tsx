@@ -4,9 +4,9 @@ import { redirect } from "next/navigation";
 import type { ReactNode } from "react";
 import { Chip } from "@/components/chip";
 import { AutoRefresh, CancelOrder, ClosePosition, Journal } from "@/components/portfolio";
+import { VenueBadge } from "@/components/venue-badge";
 import { getCurrentUser } from "@/lib/auth";
 import { formatCount, formatMoney, formatOdds, formatPnl, formatStamp } from "@/lib/markets/format";
-import { VENUE_LABELS, type Platform } from "@/lib/markets/types";
 import { getOddsFormat } from "@/lib/odds";
 import { hasSupabaseSecret } from "@/lib/supabase/env";
 import { syncPaper } from "@/lib/trading/paper";
@@ -90,7 +90,7 @@ export default async function PortfolioPage({
             {positions.map((position) => (
               <tr key={position.key} className="border-b border-line">
                 <Cell>
-                  <Venue platform={position.platform} />
+                  <VenueBadge platform={position.platform} />
                 </Cell>
                 <Cell>
                   <Link href={position.href} className={link}>
@@ -134,7 +134,7 @@ export default async function PortfolioPage({
             {openOrders.map((order) => (
               <tr key={order.id} className="border-b border-line">
                 <Cell>
-                  <Venue platform={order.platform} />
+                  <VenueBadge platform={order.platform} />
                 </Cell>
                 <Cell>
                   <Link href={order.href} className={link}>
@@ -239,13 +239,5 @@ function Cell({
     >
       {children}
     </td>
-  );
-}
-
-function Venue({ platform }: { platform: Platform }) {
-  return (
-    <span className="rounded-full border border-line px-2 py-0.5 text-xs font-medium whitespace-nowrap text-muted uppercase">
-      {VENUE_LABELS[platform]}
-    </span>
   );
 }

@@ -9,6 +9,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type CSSProperties,
   type ReactNode,
 } from "react";
 
@@ -26,18 +27,28 @@ const itemClass =
   "flex w-full items-center gap-3 rounded-sm px-3 py-2 text-left text-sm text-ink hover:bg-canvas focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
 const iconClass = "size-4 shrink-0 text-muted";
 
+// `floating` pins the menu to the window instead of the trigger's box, so a
+// scrolling container (like a wide table) can't clip it. It opens below the
+// trigger, or above when there is no room below, follows the trigger as the
+// page scrolls, and closes once the trigger scrolls out of view.
 export function Menu({
   label,
   trigger,
   triggerClassName,
+  floating = false,
   children,
 }: {
   label: string;
   trigger: ReactNode;
   triggerClassName: string;
+  floating?: boolean;
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
+  // Null until measured: a floating menu stays fixed and transparent until then,
+  // so its first frame can't stretch or scroll the container around the trigger.
+  // Transparent rather than hidden, since the first item takes focus in that frame.
+  const [placement, setPlacement] = useState<CSSProperties | null>(null);
   const [submenu, setSubmenu] = useState<string | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -47,7 +58,8 @@ export function Menu({
   useEffect(() => {
     if (!open) return;
     const trigger = triggerRef.current;
-    menuRef.current?.querySelector<HTMLElement>("[role='menuitem']")?.focus();
+    // Focusing must not scroll: a floating menu would read that as the page moving.
+    menuRef.current?.querySelector<HTMLElement>("[role^='menuitem']")?.focus({ preventScroll: true });
 
     function onPointerDown(event: PointerEvent) {
       if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
@@ -67,6 +79,41 @@ export function Menu({
       trigger?.focus();
     };
   }, [open]);
+
+  // Measured before paint, so the menu never shows in the wrong place.
+  useLayoutEffect(() => {
+    if (!open || !floating) return;
+
+    function place() {
+      const button = triggerRef.current?.getBoundingClientRect();
+      const panel = menuRef.current?.getBoundingClientRect();
+      if (!button || !panel) return;
+      if (button.bottom < 0 || button.top > window.innerHeight) {
+        setOpen(false);
+        return;
+      }
+      const right = document.documentElement.clientWidth - button.right;
+      const fitsBelow = button.bottom + 8 + panel.height <= window.innerHeight - 8;
+      setPlacement(
+        fitsBelow || button.top < panel.height + 16
+          ? { position: "fixed", right, top: button.bottom + 8, marginTop: 0 }
+          : { position: "fixed", right, bottom: window.innerHeight - button.top + 8, marginTop: 0 },
+      );
+    }
+
+    place();
+    function onScroll(event: Event) {
+      // The menu's own list scrolling doesn't move the trigger.
+      if (!menuRef.current?.contains(event.target as Node)) place();
+    }
+    window.addEventListener("scroll", onScroll, true);
+    window.addEventListener("resize", place);
+    return () => {
+      setPlacement(null);
+      window.removeEventListener("scroll", onScroll, true);
+      window.removeEventListener("resize", place);
+    };
+  }, [open, floating]);
 
   return (
     <MenuContext value={{ close: () => setOpen(false), submenu, setSubmenu }}>
@@ -93,6 +140,7 @@ export function Menu({
             role="menu"
             aria-label={label}
             className={`absolute right-0 z-20 mt-2 w-52 ${panelClass}`}
+            style={floating ? (placement ?? { position: "fixed", top: 0, right: 0, opacity: 0 }) : undefined}
             onKeyDown={moveFocus}
           >
             {children}
@@ -260,6 +308,35 @@ export function MenuRadioItem({
       <Icon className={iconClass} />
       {children}
       {checked && <Check className="ml-auto size-4 shrink-0" />}
+    </button>
+  );
+}
+
+// An on/off choice, like membership in a list. Choosing it leaves the menu open.
+export function MenuCheckboxItem({
+  checked,
+  disabled = false,
+  onSelect,
+  children,
+}: {
+  checked: boolean;
+  disabled?: boolean;
+  onSelect: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      role="menuitemcheckbox"
+      aria-checked={checked}
+      disabled={disabled}
+      className={`${itemClass} disabled:opacity-50`}
+      onClick={onSelect}
+    >
+      <span className={`grid size-4 shrink-0 place-items-center rounded-sm border ${checked ? "border-accent bg-accent text-accent-ink" : "border-line"}`}>
+        {checked && <Check className="size-3" strokeWidth={3} />}
+      </span>
+      <span className="min-w-0 truncate">{children}</span>
     </button>
   );
 }

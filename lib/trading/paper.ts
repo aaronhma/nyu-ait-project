@@ -274,8 +274,9 @@ function noFillMessage(action: Action, side: Side, now: number | null, limit: nu
   return `Not filled: the best ${label} price is ${formatOdds(now, odds)}, past your ${formatOdds(limit, odds)} limit.`;
 }
 
-// Orders and positions point at a row in the shared markets table.
-async function saveMarket(event: ListedEvent, contract: Contract) {
+// Orders, positions and watchlist items point at a row in the shared markets
+// table. Users cannot write it, so this uses the secret key. Null on failure.
+export async function saveMarket(event: ListedEvent, contract: Contract) {
   const { data, error } = await createAdminClient()
     .from("markets")
     .upsert(
