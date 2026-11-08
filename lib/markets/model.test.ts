@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatCents, formatChance, formatOdds, formatVolume, limitUnit } from "./format";
+import { formatCents, formatChance, formatOdds, formatReturn, formatVolume, limitUnit } from "./format";
 import {
   categoryKey,
   chanceOf,
@@ -20,6 +20,9 @@ describe("prices", () => {
     expect(formatCents(null)).toBe("—");
     expect(formatChance(0.556)).toBe("56%");
     expect(formatVolume(7_418_544)).toBe("7.4M");
+    expect(formatReturn(0.1071)).toBe("+10.7%");
+    expect(formatReturn(-0.03)).toBe("−3%");
+    expect(formatReturn(0.0001)).toBe("0%");
   });
 
   it("prints a price in each odds format", () => {

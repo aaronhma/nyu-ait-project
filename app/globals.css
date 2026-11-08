@@ -88,6 +88,11 @@ html.auth-sent .auth-email-step {
   }
 }
 
+/* An open modal dialog keeps the page behind it still. */
+html:has(dialog:modal) {
+  overflow: hidden;
+}
+
 @layer base {
   button,
   [role="button"] {

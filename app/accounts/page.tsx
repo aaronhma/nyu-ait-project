@@ -1,3 +1,4 @@
+import { ArrowRight } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
@@ -80,9 +81,10 @@ export default async function AccountsPage() {
             </p>
             <Link
               href={`/portfolio?account=${account.id}`}
-              className={`mt-3 inline-block rounded-sm text-sm font-medium text-accent hover:underline ${ring}`}
+              className={`group mt-3 inline-flex items-center gap-1 rounded-sm text-sm font-medium text-accent hover:underline ${ring}`}
             >
-              View positions and journal →
+              View positions and journal
+              <ArrowRight aria-hidden className="size-4 transition-transform group-hover:translate-x-0.5" />
             </Link>
 
             <div className="mt-8 flex flex-wrap items-start justify-between gap-x-8 gap-y-4 border-t border-line pt-6">

@@ -1,3 +1,4 @@
+import { ArrowRight } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { HeroBackdrop } from "@/components/hero-backdrop";
@@ -75,8 +76,12 @@ function Trending({ events }: { events: ListedEvent[] }) {
           </Kicker>
           <h2 className="mt-2 text-2xl font-semibold tracking-tight sm:text-3xl">Most traded right now</h2>
         </div>
-        <Link href="/markets" className={`rounded-sm text-sm font-medium text-accent hover:underline ${ring}`}>
-          See all markets →
+        <Link
+          href="/markets"
+          className={`group inline-flex items-center gap-1 rounded-sm text-sm font-medium text-accent hover:underline ${ring}`}
+        >
+          See all markets
+          <ArrowRight aria-hidden className="size-4 transition-transform group-hover:translate-x-0.5" />
         </Link>
       </div>
       <ul className="mt-8 grid gap-px overflow-hidden rounded-xl border border-line bg-line sm:grid-cols-2 lg:grid-cols-3">

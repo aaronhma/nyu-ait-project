@@ -80,17 +80,16 @@ export type PositionRow = Listing & {
   cost: number;
   value: number;
   pnl: number | null;
+  // Theses live on orders. A holding shows its latest buy's thesis that has
+  // one, else its latest buy's, and editing it edits that order.
+  thesis: string | null;
+  thesisOrderId: string | null;
 };
 
-export type OpenOrderRow = Listing & {
-  id: string;
-  account: string;
-  side: Side;
-  order: string;
+// A resting order, as the activity feed shows it, with its fill and how long it lasts.
+export type OpenOrderRow = ActivityRow & {
   filled: string;
   timeInForce: string;
-  placedAt: string;
-  placedAgo: string;
 };
 
 export type ActivityKind = "bought" | "sold" | "won" | "lost" | "paid" | "open" | "unfilled";
@@ -109,6 +108,16 @@ export type ActivityRow = Listing & {
   // What a sale or payout made after fees. Null for buys, unfilled orders, and
   // positions whose opening trades are missing.
   profit: number | null;
+  // For the receipt. Null for settlements.
+  action: Action | null;
+  quantity: number;
+  // Per contract: what it filled at, what it paid out, or an order's limit
+  // (null for a market order that never filled).
+  price: number | null;
+  // What the contracts cost, fees included: paid for a buy, or the cost of
+  // those sold or settled. Null when unknown or unfilled.
+  cost: number | null;
+  fees: number;
   account: string;
   at: string;
   ago: string;
@@ -221,7 +230,19 @@ export async function loadPortfolio(
     const contract = contracts.get(position.market.id)?.contract;
     const yes = contract ? chanceOf(contract) : null;
     const mark = yes == null ? null : position.side === "yes" ? yes : round4(1 - yes);
+    const buys = filled
+      .filter(
+        (order) =>
+          order.action === "buy" &&
+          order.account_id === position.account_id &&
+          order.market.id === position.market.id &&
+          order.side === position.side,
+      )
+      .sort((left, right) => Date.parse(filledAt(right)) - Date.parse(filledAt(left)));
+    const noted = buys.find((order) => order.thesis) ?? buys[0];
     return {
+      thesis: noted?.thesis ?? null,
+      thesisOrderId: noted?.id ?? null,
       market: position.market,
       key: `${position.account_id}:${position.market.id}:${position.side}`,
       account: label.get(position.account_id) ?? "",
@@ -241,20 +262,16 @@ export async function loadPortfolio(
     .filter((order) => OPEN.includes(order.status))
     .map(
       (order): Draft<OpenOrderRow> => ({
-        market: order.market,
-        id: order.id,
+        ...orderActivity(order, null, odds),
         account: label.get(order.account_id) ?? "",
-        side: order.side,
-        order: describeOrder(order, odds),
+        ago: formatAgo(order.created_at, now),
         filled: `${formatCount(order.filled_quantity)} / ${formatCount(order.quantity)}`,
         timeInForce: order.time_in_force.toUpperCase(),
-        placedAt: order.created_at,
-        placedAgo: formatAgo(order.created_at, now),
       }),
     );
 
   const activityDrafts = [
-    ...scopedOrders.map((order) => orderActivity(order, realized.get(order.id)?.profit ?? null, odds)),
+    ...scopedOrders.map((order) => orderActivity(order, realized.get(order.id) ?? null, odds)),
     ...scopedSettlements.map((settlement) => settlementActivity(settlement, realized.get(settlement.id) ?? null)),
   ]
     .map((draft) => ({ ...draft, account: label.get(draft.account) ?? "", ago: formatAgo(draft.at, now) }))
@@ -302,11 +319,16 @@ function filledAt(order: StoredOrder) {
 }
 
 // `account` holds the account id until the caller swaps in its label.
-function orderActivity(order: StoredOrder, profit: number | null, odds: OddsFormat): Draft<ActivityRow> {
+function orderActivity(
+  order: StoredOrder,
+  realized: { cost: number | null; profit: number | null } | null,
+  odds: OddsFormat,
+): Draft<ActivityRow> {
   const shared = {
     market: order.market,
     id: order.id,
     side: order.side,
+    action: order.action,
     account: order.account_id,
     note: order.reject_reason,
     thesis: order.thesis,
@@ -323,7 +345,11 @@ function orderActivity(order: StoredOrder, profit: number | null, odds: OddsForm
       verb: buy ? "Bought" : "Sold",
       detail: `${formatCount(order.filled_quantity)} ${order.side.toUpperCase()} at ${formatOdds(price, odds)}`,
       amount: buy ? gross + order.fees : gross - order.fees,
-      profit: buy ? null : profit,
+      profit: buy ? null : (realized?.profit ?? null),
+      quantity: order.filled_quantity,
+      price,
+      cost: buy ? gross + order.fees : (realized?.cost ?? null),
+      fees: order.fees,
       at: filledAt(order),
     };
   }
@@ -335,6 +361,10 @@ function orderActivity(order: StoredOrder, profit: number | null, odds: OddsForm
     detail: describeOrder(order, odds),
     amount: null,
     profit: null,
+    quantity: order.quantity,
+    price: order.price,
+    cost: null,
+    fees: 0,
     at: order.created_at,
   };
 }
@@ -361,6 +391,11 @@ function settlementActivity(
     }`,
     amount: lost ? (realized?.cost ?? null) : payout,
     profit: realized?.profit ?? null,
+    action: null,
+    quantity: settlement.quantity,
+    price: settlement.price,
+    cost: realized?.cost ?? null,
+    fees: 0,
     account: settlement.account_id,
     at: settlement.settled_at,
     ago: "",

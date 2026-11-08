@@ -56,6 +56,14 @@ export function formatPnl(value: number | null): string {
   return SIGNED_USD.format(value).replace("-", "−");
 }
 
+// A return on cost: "+12.5%", "−3%", "0%".
+export function formatReturn(value: number): string {
+  if (!Number.isFinite(value)) return "—";
+  const percent = Math.round(value * 1000) / 10;
+  if (percent === 0) return "0%";
+  return `${percent > 0 ? "+" : "−"}${Math.abs(percent)}%`;
+}
+
 export function formatCount(value: number): string {
   return COUNT.format(value);
 }
@@ -84,6 +92,11 @@ export function formatAgo(iso: string, now: number): string {
   if (seconds < 30 * 86_400) return `${Math.floor(seconds / 86_400)}d ago`;
   const year = (time: number) => new Date(time).getUTCFullYear();
   return formatEastern(iso, { month: "short", day: "numeric", ...(year(then) === year(now) ? {} : { year: "numeric" }) });
+}
+
+// "Nov 8, 2026, 1:07 PM", always with the year. Eastern time.
+export function formatFullDate(iso: string): string {
+  return formatEastern(iso, { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
 }
 
 // "Nov 7, 7:30 PM", with the year when it is not this one. Eastern time.

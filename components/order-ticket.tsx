@@ -34,9 +34,10 @@ const secondary = `w-full rounded-md border border-line px-4 py-2.5 text-sm text
 // A solid Yes or No button. White text clears 4.5:1 on both fills in both themes.
 export const sideFill = { yes: "bg-bid-fill text-white", no: "bg-ask-fill text-white" } as const;
 
-// What another part of the page asks the ticket to load: a book level, or a
-// Yes/No button on an outcome row. `nonce` makes a repeat click count.
-export type TicketPreset = { side: Side; action: Action; limit: number | null; nonce: number };
+// What another part of the page asks the ticket to load: a book level, a
+// Yes/No button on an outcome row, or Buy more / Sell on a position, which
+// also sets how many contracts. `nonce` makes a repeat click count.
+export type TicketPreset = { side: Side; action: Action; limit: number | null; quantity?: number; nonce: number };
 
 export function OrderTicket({
   event,
@@ -88,6 +89,10 @@ export function OrderTicket({
     } else {
       setType("limit");
       setLimitText(String(round4(preset.limit * 100)));
+    }
+    if (preset.quantity != null) {
+      setSizing("contracts");
+      setQuantityText(String(preset.quantity));
     }
   }, [preset]);
 

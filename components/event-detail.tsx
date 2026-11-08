@@ -1,20 +1,31 @@
 "use client";
 
-import { Check, ChevronDown, Share } from "lucide-react";
+import { ArrowDown, ArrowRight, ArrowUp, Check, ChevronDown, ReceiptText, Share } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { anyPictured, EventImage, OutcomeImage } from "@/components/market-image";
 import { useOdds } from "@/components/odds";
 import { OrderBook, type BookPick } from "@/components/order-book";
 import { OrderTicket, sideFill, type TicketPreset } from "@/components/order-ticket";
+import { Receipt } from "@/components/receipt";
 import { PriceChart, SERIES_VARS, type ChartLine } from "@/components/price-chart";
+import { SidePill } from "@/components/side-pill";
 import { VenueBadge } from "@/components/venue-badge";
 import { useEventWatch, WatchMenu } from "@/components/watch-menu";
-import { formatChance, formatClock, formatWhen, formatVolume } from "@/lib/markets/format";
+import {
+  formatChance,
+  formatClock,
+  formatCount,
+  formatMoney,
+  formatPnl,
+  formatReturn,
+  formatWhen,
+  formatVolume,
+} from "@/lib/markets/format";
 import { chanceOf } from "@/lib/markets/model";
 import { poll } from "@/lib/markets/poll";
 import { VENUE_LABELS, type Contract, type ListedEvent } from "@/lib/markets/types";
-import type { Side } from "@/lib/trading/pricing";
+import { fillPrice, round4, type Action, type Side } from "@/lib/trading/pricing";
 import type { TradingContext } from "@/lib/trading/portfolio";
 import type { EventWatch } from "@/lib/watchlists/store";
 
@@ -102,9 +113,9 @@ export function EventDetail({
     [event.contracts],
   );
 
-  function load(contractId: string, side: Side, limit: number | null) {
+  function load(contractId: string, side: Side, limit: number | null, action: Action = "buy", quantity?: number) {
     setSelectedId(contractId);
-    setPreset({ side, action: "buy", limit, nonce: Date.now() });
+    setPreset({ side, action, limit, quantity, nonce: Date.now() });
     // On one-column layouts the ticket sits below the chart. Bring it up.
     if (window.matchMedia("(max-width: 1023px)").matches) {
       ticket.current?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -134,6 +145,15 @@ export function EventDetail({
             </div>
             <Stats contract={selected} />
           </section>
+
+          {trading && trading.holdings.length > 0 && (
+            <MyPosition
+              event={event}
+              holdings={trading.holdings}
+              pictured={pictured}
+              onTrade={(contractId, side, action, quantity) => load(contractId, side, null, action, quantity)}
+            />
+          )}
 
           {multi && (
             <Outcomes
@@ -296,15 +316,18 @@ function Hero({ contract, label, pictured }: { contract: Contract; label: string
   );
 }
 
-// "▲ 3 pts", from the last price and the venue's price a day ago.
+// An up or down arrow and "3 today", from the last price and the venue's
+// price a day ago.
 function Change({ contract, suffix }: { contract: Contract; suffix?: string }) {
   if (contract.last == null || contract.previous == null) return null;
   const points = Math.round((contract.last - contract.previous) * 100);
   if (points === 0) return suffix ? <span className="text-sm text-muted">No change {suffix}</span> : null;
   const up = points > 0;
+  const Arrow = up ? ArrowUp : ArrowDown;
+  // Inline, not flex, so it sits on the text's baseline beside the big chance.
   return (
     <span className={`num text-sm ${up ? "text-bid" : "text-ask"}`}>
-      <span aria-hidden>{up ? "▲" : "▼"}</span>
+      <Arrow aria-hidden className="inline size-3.5 align-[-0.15em]" strokeWidth={2.5} />
       <span className="sr-only">{up ? "Up" : "Down"}</span> {Math.abs(points)}
       {suffix ? ` ${suffix}` : ""}
     </span>
@@ -443,6 +466,289 @@ function Outcomes({
       )}
     </section>
   );
+}
+
+// What the signed-in account holds in this event, at live prices, with a
+// shortcut to add to each holding or sell it. Sell loads the whole holding.
+function MyPosition({
+  event,
+  holdings,
+  pictured,
+  onTrade,
+}: {
+  event: ListedEvent;
+  holdings: TradingContext["holdings"];
+  pictured: boolean;
+  onTrade: (contractId: string, side: Side, action: Action, quantity?: number) => void;
+}) {
+  // In the event's own order, likeliest outcome first.
+  const rows = event.contracts.flatMap((contract) =>
+    holdings.filter((holding) => holding.contractId === contract.id).map((holding) => ({ contract, holding })),
+  );
+  if (rows.length === 0) return null;
+
+  return (
+    <section aria-labelledby="position-heading">
+      <header className="flex items-baseline justify-between gap-4">
+        <h2 id="position-heading" className="text-lg font-semibold">
+          My position{" "}
+          {rows.length > 1 && <span className="num text-sm font-normal text-muted">{rows.length}</span>}
+        </h2>
+        <Link
+          href="/portfolio"
+          className={`group inline-flex items-center gap-1 rounded-sm text-xs text-muted hover:text-ink ${ring}`}
+        >
+          Portfolio
+          <ArrowRight aria-hidden className="size-3.5 transition-transform group-hover:translate-x-0.5" />
+        </Link>
+      </header>
+      <ul className="mt-3 grid gap-3">
+        {rows.map(({ contract, holding }) => (
+          <PositionCard
+            key={`${contract.id}:${holding.side}`}
+            event={event}
+            contract={contract}
+            holding={holding}
+            pictured={pictured}
+            onTrade={onTrade}
+          />
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function PositionCard({
+  event,
+  contract,
+  holding,
+  pictured,
+  onTrade,
+}: {
+  event: ListedEvent;
+  contract: Contract;
+  holding: TradingContext["holdings"][number];
+  pictured: boolean;
+  onTrade: (contractId: string, side: Side, action: Action, quantity?: number) => void;
+}) {
+  const odds = useOdds();
+  // When the receipt was opened, which it shows as "As of". Null while closed.
+  const [receiptAt, setReceiptAt] = useState<string | null>(null);
+  const { side, quantity, average } = holding;
+  const yes = chanceOf(contract);
+  // Marked at the chance, as the portfolio marks it.
+  const mark = yes == null ? null : side === "yes" ? yes : round4(1 - yes);
+  const cost = quantity * average;
+  const value = mark == null ? null : quantity * mark;
+  const pnl = value == null ? null : value - cost;
+  // Each contract pays $1 if this side wins.
+  const maxProfit = quantity - cost;
+  const buyAt = contract.open ? fillPrice(contract, "buy", side) : null;
+  const sellAt = contract.open ? fillPrice(contract, "sell", side) : null;
+  const winner = side === "yes" ? "YES" : "NO";
+
+  return (
+    <li className="rounded-lg border border-line bg-paper p-4">
+      <div className="flex items-center gap-3">
+        {pictured && <OutcomeImage picture={contract.image} label={contract.label} className="size-10 rounded-lg" />}
+        <div className="min-w-0 flex-1">
+          <p className="flex min-w-0 items-center gap-2 font-medium text-ink">
+            <span className="truncate">{contract.label}</span>
+            <SidePill side={side} />
+          </p>
+          <p className="num mt-0.5 text-xs text-muted">
+            {formatCount(quantity)} {quantity === 1 ? "contract" : "contracts"} · {odds(average)} avg{" "}
+            <ArrowRight aria-hidden className="inline size-3 align-[-0.125em]" />
+            <span className="sr-only">to</span> <span className="text-ink">{odds(mark)}</span> now
+          </p>
+        </div>
+        <button
+          type="button"
+          aria-haspopup="dialog"
+          onClick={() => setReceiptAt(new Date().toISOString())}
+          className={`flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-line px-2.5 text-xs font-medium text-muted hover:border-muted hover:text-ink ${ring}`}
+        >
+          <ReceiptText aria-hidden className="size-3.5" />
+          Receipt
+          <span className="sr-only"> for {contract.label}</span>
+        </button>
+      </div>
+
+      {receiptAt && (
+        // Built from the live quote, so it updates as prices refresh.
+        <Receipt
+          row={{
+            id: `${contract.id}-${side}`,
+            kind: "position",
+            verb: "Holding",
+            side,
+            title: event.title,
+            outcome: contract.label !== event.title ? contract.label : null,
+            // Shared links open the event on this outcome.
+            href: `${event.href}?${new URLSearchParams({ outcome: contract.id })}`,
+            images: contract.image ? [contract.image] : event.images,
+            categoryKey: event.categoryKey,
+            at: receiptAt,
+            account: "",
+            detail: "",
+            note: null,
+            action: null,
+            quantity,
+            price: average,
+            cost,
+            fees: 0,
+            amount: value,
+            profit: pnl,
+            mark,
+          }}
+          showAccount={false}
+          eventLink={false}
+          onClose={() => setReceiptAt(null)}
+        />
+      )}
+
+      <dl className="mt-4 grid grid-cols-3 gap-x-4 gap-y-3 border-t border-line pt-4">
+        <PositionStat label="Value" value={formatMoney(value)} note={`Cost ${formatMoney(cost)}`} />
+        <PositionStat
+          label="P/L"
+          value={formatPnl(pnl)}
+          tone={pnlTone(pnl)}
+          note={pnl == null || cost <= 0 ? null : formatReturn(pnl / cost)}
+          noteTone={pnlTone(pnl)}
+        />
+        <PositionStat
+          label="Max profit"
+          value={formatPnl(maxProfit)}
+          tone={pnlTone(maxProfit)}
+          note={`Pays ${formatMoney(quantity)} if ${winner}`}
+        />
+      </dl>
+
+      {mark != null && pnl != null && (
+        <PnlBar mark={mark} average={average} pnl={pnl} maxLoss={cost} maxProfit={maxProfit} odds={odds} />
+      )}
+
+      {contract.open ? (
+        <div className="mt-4 grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            disabled={buyAt == null}
+            onClick={() => onTrade(contract.id, side, "buy")}
+            className={`flex h-10 items-center justify-center gap-1.5 rounded-lg text-sm font-semibold disabled:opacity-40 ${ring} ${sideFill[side]}`}
+          >
+            Buy more <span className="num">{odds(buyAt)}</span>
+          </button>
+          <button
+            type="button"
+            disabled={sellAt == null}
+            onClick={() => onTrade(contract.id, side, "sell", quantity)}
+            className={`flex h-10 items-center justify-center gap-1.5 rounded-lg border border-line text-sm font-semibold text-ink hover:border-muted disabled:opacity-40 ${ring}`}
+          >
+            Sell <span className="num">{odds(sellAt)}</span>
+          </button>
+        </div>
+      ) : (
+        <p className="mt-4 text-sm text-muted">Trading has closed. This position pays out when the market settles.</p>
+      )}
+    </li>
+  );
+}
+
+// Where the P/L sits between losing everything (left end, the price at 0) and
+// the max profit (right end, the price at $1). The scale is the side's price,
+// so break-even is the average paid, and the fill runs from there to now:
+// green toward the max profit, red toward the max loss.
+function PnlBar({
+  mark,
+  average,
+  pnl,
+  maxLoss,
+  maxProfit,
+  odds,
+}: {
+  mark: number;
+  average: number;
+  pnl: number;
+  maxLoss: number;
+  maxProfit: number;
+  odds: (price: number | null) => string;
+}) {
+  const now = clamp01(mark);
+  const even = clamp01(average);
+  const up = pnl >= 0;
+  const share = up ? (maxProfit > 0 ? pnl / maxProfit : 0) : maxLoss > 0 ? -pnl / maxLoss : 0;
+  const caption = `${Math.round(clamp01(share) * 100)}% of max ${up ? "profit" : "loss"}`;
+  const fill = up ? "bg-bid" : "bg-ask";
+
+  return (
+    <div className="mt-4">
+      <div className="flex items-baseline justify-between gap-3 text-xs">
+        <span className={`num font-medium ${Math.abs(pnl) < 0.005 ? "text-muted" : up ? "text-bid" : "text-ask"}`}>
+          {caption}
+        </span>
+        <span className="num text-muted">Break-even {odds(average)}</span>
+      </div>
+      <div
+        role="img"
+        aria-label={`P/L ${formatPnl(pnl)}: ${caption}. Max loss ${formatMoney(maxLoss)}, max profit ${formatMoney(maxProfit)}.`}
+        className="relative mt-2 h-1.5 rounded-full bg-line"
+      >
+        <span
+          aria-hidden
+          className={`absolute inset-y-0 rounded-full transition-[left,width] duration-500 motion-reduce:transition-none ${fill}`}
+          style={{ left: `${Math.min(now, even) * 100}%`, width: `${Math.abs(now - even) * 100}%` }}
+        />
+        {/* Break-even */}
+        <span
+          aria-hidden
+          className="absolute -top-1 -bottom-1 w-0.5 -translate-x-1/2 rounded-full bg-muted"
+          style={{ left: `${even * 100}%` }}
+        />
+        {/* Now */}
+        <span
+          aria-hidden
+          className={`absolute top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 rounded-full ring-2 ring-paper transition-[left] duration-500 motion-reduce:transition-none ${fill}`}
+          style={{ left: `${now * 100}%` }}
+        />
+      </div>
+      <div aria-hidden className="num mt-1.5 flex justify-between text-xs text-muted">
+        <span>{formatPnl(-maxLoss)}</span>
+        <span>{formatPnl(maxProfit)}</span>
+      </div>
+    </div>
+  );
+}
+
+function clamp01(value: number) {
+  return Math.min(1, Math.max(0, value));
+}
+
+function PositionStat({
+  label,
+  value,
+  tone = "text-ink",
+  note,
+  noteTone = "text-muted",
+}: {
+  label: string;
+  value: string;
+  tone?: string;
+  note: string | null;
+  noteTone?: string;
+}) {
+  return (
+    <div className="min-w-0">
+      <dt className="text-xs text-muted">{label}</dt>
+      <dd className={`num mt-1 truncate text-base font-medium ${tone}`}>{value}</dd>
+      {note && <dd className={`num mt-0.5 truncate text-xs ${noteTone}`}>{note}</dd>}
+    </div>
+  );
+}
+
+// Green for gains, red for losses, plain under half a cent.
+function pnlTone(value: number | null) {
+  if (value == null || Math.abs(value) < 0.005) return "text-ink";
+  return value > 0 ? "text-bid" : "text-ask";
 }
 
 function TradeButton({
