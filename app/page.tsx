@@ -2,10 +2,12 @@ import { ArrowRight } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { HeroBackdrop } from "@/components/hero-backdrop";
+import { ScoreLine } from "@/components/live-game";
 import { CornerImage } from "@/components/market-image";
 import { VenueBadge } from "@/components/venue-badge";
 import { getCurrentUser } from "@/lib/auth";
 import { formatChance, formatVolume } from "@/lib/markets/format";
+import { hasScore } from "@/lib/markets/live-model";
 import { loadMostTraded } from "@/lib/markets/load";
 import type { ListedEvent } from "@/lib/markets/types";
 
@@ -101,7 +103,16 @@ function Trending({ events }: { events: ListedEvent[] }) {
               />
               <div className="flex items-center gap-2 text-xs text-muted">
                 <VenueBadge platform={event.platform} short />
-                <span className="truncate capitalize">{event.category}</span>
+                {/* A game underway shows its score in the category's place, as on the board. */}
+                {hasScore(event.game?.score) ? (
+                  // Frosted like the title, since the team art sits behind it.
+                  <ScoreLine
+                    score={event.game.score}
+                    className="min-w-0 rounded-md bg-[color-mix(in_srgb,var(--card)_55%,transparent)] px-1.5 py-0.5 backdrop-blur-md"
+                  />
+                ) : (
+                  <span className="truncate capitalize">{event.category}</span>
+                )}
               </div>
               {/* As wide as its text, so only a title long enough to reach the
                   picture frosts the part behind it. */}

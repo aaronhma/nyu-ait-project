@@ -1,6 +1,7 @@
 import "server-only";
 
 import { cached } from "./cache";
+import { withKalshiScores } from "./live";
 import {
   chanceOf,
   interleave,
@@ -14,7 +15,7 @@ import {
   type EventPictures,
 } from "./model";
 import { isEventId, isPlatform } from "./query";
-import type { Board, BoardQuery, CategoryFilter, ListedEvent, Platform, SortKey } from "./types";
+import type { Board, BoardQuery, CategoryFilter, GameRef, ListedEvent, Platform, SortKey } from "./types";
 
 const KALSHI_TRADE = "https://external-api.kalshi.com/trade-api/v2";
 // The documented trade API cannot sort or search by text. This is the public
@@ -52,8 +53,10 @@ export function loadBoard(query: BoardQuery) {
 // Kalshi's busiest open events by 24-hour volume. Its search lists events by
 // trending, not volume, so this sorts a large page itself. Polymarket US
 // reports only lifetime volume, so it cannot be ranked by what trades now.
-export function loadMostTraded(count: number) {
-  return cached(`most-traded:${count}`, 30_000, async () => {
+// Games carry their live scores, which are fetched apart from the list's
+// longer cache so they stay current.
+export async function loadMostTraded(count: number) {
+  const events = await cached(`most-traded:${count}`, 30_000, async () => {
     const events = await kalshiSearch("", 100);
     return events
       .filter((event) => event.volume != null && event.volume > 0)
@@ -61,6 +64,8 @@ export function loadMostTraded(count: number) {
       .slice(0, count)
       .map(withLikeliest);
   });
+  // The front page waits less for scores than the board does.
+  return withKalshiScores(events, 1_500);
 }
 
 // Shows the likeliest open outcome, even a near-certain one, which the board
@@ -101,7 +106,8 @@ async function fetchBoard(query: BoardQuery): Promise<Board> {
   const size = PAGE * query.page;
 
   return {
-    events: sortEvents(events, query.sort).slice(0, size * 2),
+    // Polymarket's events carry their games' scores. Kalshi's are asked for here.
+    events: await withKalshiScores(sortEvents(events, query.sort).slice(0, size * 2)),
     fetchedAt: new Date().toISOString(),
     errors: [kalshi.error, poly.error].filter((error): error is string => Boolean(error)),
     hasMore: kalshi.events.length >= size || poly.events.length >= size,
@@ -172,24 +178,36 @@ async function loadPolymarket({ q, category, page }: BoardQuery) {
 async function fetchEvent(platform: Platform, eventId: string) {
   const id = encodeURIComponent(eventId);
   if (platform === "kalshi") {
-    const [payload, pictures] = await Promise.all([
+    const [payload, listing] = await Promise.all([
       getJson(`${KALSHI_TRADE}/events/${id}`, { with_nested_markets: "true" }),
-      // The page still loads without pictures.
-      kalshiPictures(eventId).catch(() => null),
+      // The page still loads without pictures or a game.
+      kalshiListing(eventId).catch(() => null),
     ]);
     const event = parseKalshiEvent(payload);
-    return event && withPictures(event, pictures);
+    if (!event) return null;
+    const game = listing?.game ?? (event.categoryKey === "sports" ? await kalshiGameFor(eventId).catch(() => null) : null);
+    return { ...withPictures(event, listing && picturesOf(listing)), game };
   }
   return parsePolymarketEvent(await getJson(`${POLY_GATEWAY}/v1/events/${id}`));
 }
 
-// The trade API sends no pictures. Kalshi's search does, and finds an event by
-// its ticker, open or settled. Pictures rarely change, so they are kept longer.
-function kalshiPictures(eventId: string) {
-  return cached(`kalshi-pictures:${eventId}`, 10 * 60_000, async () => {
+// The trade API sends no pictures, nor the game an event is about. Kalshi's
+// search sends both, and finds an event by its ticker, open or settled. Neither
+// changes often, so the listing is kept longer. Its prices are not used.
+function kalshiListing(eventId: string) {
+  return cached(`kalshi-listing:${eventId}`, 10 * 60_000, async () => {
     const payload = await getJson(KALSHI_SEARCH, { query: eventId, page_size: "5" }, 5_000);
-    const listed = parseKalshiSearch(payload).find((event) => event.eventId === eventId);
-    return listed ? picturesOf(listed) : null;
+    return parseKalshiSearch(payload).find((event) => event.eventId === eventId) ?? null;
+  });
+}
+
+// For a sports event search did not find: the game it is related to, if any.
+function kalshiGameFor(eventId: string): Promise<GameRef | null> {
+  return cached(`kalshi-game-for:${eventId}`, 30 * 60_000, async () => {
+    const payload = await getJson(`${KALSHI_TRADE}/milestones`, { related_event_ticker: eventId, limit: "1" }, 5_000);
+    const milestones = (payload as { milestones?: { id?: unknown }[] } | null)?.milestones;
+    const id = milestones?.[0]?.id;
+    return typeof id === "string" && id ? { id, timeline: true, stats: true, score: null } : null;
   });
 }
 

@@ -98,6 +98,123 @@ export type ListedEvent = {
   // logos instead. Empty when the venue has none.
   images: Picture[];
   contracts: Contract[];
+  // The game this event is about, where the venue follows one live.
+  game: GameRef | null;
+};
+
+// Kalshi's milestone id, or Polymarket's event id. A Kalshi game's props
+// (touchdowns, rushing yards) share its milestone.
+export type GameRef = {
+  id: string;
+  // Whether the venue publishes plays and box score stats for it.
+  timeline: boolean;
+  stats: boolean;
+  // The last score seen, where the loader attached one.
+  score: LiveScore | null;
+};
+
+export type Sport =
+  | "football"
+  | "basketball"
+  | "hockey"
+  | "soccer"
+  | "baseball"
+  | "tennis"
+  | "table-tennis"
+  | "esports"
+  | "rugby"
+  | "cricket"
+  | "volleyball"
+  | "combat"
+  | "other";
+
+// pre: not started. break: halftime, intermissions, between sets.
+// off: postponed or cancelled.
+export type LivePhase = "pre" | "live" | "break" | "final" | "off";
+
+export type LiveTeam = {
+  // The venue's id for the team or player, which its plays and stats refer to.
+  id: string | null;
+  name: string;
+  // "HOU". Null where the venue has no abbreviation.
+  short: string | null;
+  logo: Picture | null;
+  record: string | null;
+  score: number | null;
+  // Beside the score: a tennis game's points, a cricket side's wickets.
+  note: string | null;
+};
+
+// One row of the line score: a quarter, period, half, set or map.
+export type LivePeriod = { label: string; scores: [number | null, number | null] };
+
+// Teams are in the venue's display order: the visitors first for US leagues
+// ("HOU at LAC"), the home side first elsewhere ("Fiorentina vs Juventus").
+export type LiveScore = {
+  sport: Sport;
+  league: string | null;
+  phase: LivePhase;
+  // "Q2 4:12", "Halftime", "87'", "Final/OT". Empty before the start.
+  status: string;
+  start: string | null;
+  teams: [LiveTeam, LiveTeam];
+  // The side with the ball, or serving.
+  possession: 0 | 1 | null;
+  // "3rd & 5 · LAC 40", "Under review".
+  situation: string | null;
+  periods: LivePeriod[];
+  lastPlay: string | null;
+  // The venue flags its data feed as running behind.
+  delayed: boolean;
+};
+
+export type LivePlay = {
+  id: string;
+  period: string | null;
+  clock: string | null;
+  // "17 yard TD pass", "Corner kick". Null where the venue only describes it.
+  title: string | null;
+  text: string;
+  team: 0 | 1 | null;
+  // The score after the play, in display order, where the venue sends it.
+  score: [number, number] | null;
+  scoring: boolean;
+  // The football drive it belongs to: an id in LiveGame.drives.
+  drive: string | null;
+};
+
+// A football possession: "Touchdown", "8 plays · 73 yds · 4:44".
+export type LiveDrive = {
+  id: string;
+  team: 0 | 1 | null;
+  // How it ended. Null while it is still going.
+  result: string | null;
+  summary: string | null;
+  // The score once it ended, in display order.
+  score: [number, number] | null;
+};
+
+// Team totals side by side, in display order.
+export type LiveStat = { label: string; values: [string, string] };
+
+export type LivePlayerRow = {
+  id: string;
+  name: string;
+  team: 0 | 1 | null;
+  position: string | null;
+  values: string[];
+};
+
+// A box score table: passing, rushing, one team's basketball box.
+export type LivePlayerGroup = { key: string; label: string; columns: string[]; rows: LivePlayerRow[] };
+
+export type LiveGame = LiveScore & {
+  // Newest first.
+  plays: LivePlay[];
+  // Football only, newest first.
+  drives: LiveDrive[];
+  stats: LiveStat[];
+  players: LivePlayerGroup[];
 };
 
 // LIVE is the last minute, at the finest grain each venue publishes.
@@ -129,6 +246,9 @@ export type Depth = {
   trades: Trade[] | null;
   fetchedAt: string;
 };
+
+// What the event page polls for its scoreboard and game center.
+export type LiveBody = { game: LiveGame | null; fetchedAt: string };
 
 export type Board = {
   events: ListedEvent[];

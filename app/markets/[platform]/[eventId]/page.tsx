@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { EventDetail } from "@/components/event-detail";
 import { getCurrentUser } from "@/lib/auth";
+import { loadGameWithin } from "@/lib/markets/live";
 import { loadEvent } from "@/lib/markets/load";
 import { loadTradingContext } from "@/lib/trading/portfolio";
 import { loadEventWatch } from "@/lib/watchlists/store";
@@ -44,12 +45,12 @@ export default async function MarketEventPage({ params, searchParams }: Props) {
   if (!event) notFound();
 
   const user = await getCurrentUser();
-  const [trading, watch] = user
-    ? await Promise.all([
-        loadTradingContext(event.platform, event.eventId),
-        loadEventWatch(event.platform, event.eventId),
-      ])
-    : [null, null];
+  const [trading, watch, game] = await Promise.all([
+    user ? loadTradingContext(event.platform, event.eventId) : null,
+    user ? loadEventWatch(event.platform, event.eventId) : null,
+    // A slow feed does not hold up the page. The scoreboard then fills in.
+    loadGameWithin(event, 1_500),
+  ]);
 
   return (
     <section className="py-6">
@@ -61,6 +62,7 @@ export default async function MarketEventPage({ params, searchParams }: Props) {
         watchInitial={watch}
         initialOutcome={event.contracts.some((contract) => contract.id === wanted.outcome) ? wanted.outcome! : null}
         initialSide={wanted.side === "yes" || wanted.side === "no" ? wanted.side : null}
+        initialGame={game}
       />
     </section>
   );

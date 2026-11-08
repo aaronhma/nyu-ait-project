@@ -3,6 +3,7 @@
 import { ArrowDown, ArrowRight, ArrowUp, Check, ChevronDown, ReceiptText, Share } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { GameCenter, Scoreboard, useLiveGame } from "@/components/live-game";
 import { anyPictured, EventImage, OutcomeImage } from "@/components/market-image";
 import { useOdds } from "@/components/odds";
 import { OrderBook, type BookPick } from "@/components/order-book";
@@ -24,7 +25,7 @@ import {
 } from "@/lib/markets/format";
 import { chanceOf } from "@/lib/markets/model";
 import { poll } from "@/lib/markets/poll";
-import { VENUE_LABELS, type Contract, type ListedEvent } from "@/lib/markets/types";
+import { VENUE_LABELS, type Contract, type ListedEvent, type LiveGame } from "@/lib/markets/types";
 import { fillPrice, round4, type Action, type Side } from "@/lib/trading/pricing";
 import type { TradingContext } from "@/lib/trading/portfolio";
 import type { EventWatch } from "@/lib/watchlists/store";
@@ -41,6 +42,7 @@ export function EventDetail({
   watchInitial,
   initialOutcome = null,
   initialSide = null,
+  initialGame = null,
 }: {
   initial: ListedEvent;
   fetchedAt: string;
@@ -51,6 +53,8 @@ export function EventDetail({
   // From a market card: the outcome and side to load into the ticket.
   initialOutcome?: string | null;
   initialSide?: Side | null;
+  // The live game this event is about, as the server first saw it.
+  initialGame?: LiveGame | null;
 }) {
   const [event, setEvent] = useState(initial);
   const [at, setAt] = useState(fetchedAt);
@@ -61,6 +65,7 @@ export function EventDetail({
   );
   const ticket = useRef<HTMLDivElement>(null);
   const watch = useEventWatch(event, watchInitial);
+  const live = useLiveGame(event.platform, event.eventId, initialGame, event.game != null);
 
   useEffect(() => {
     setEvent(initial);
@@ -128,6 +133,8 @@ export function EventDetail({
 
       <div className="mt-8 grid gap-x-10 gap-y-12 lg:grid-cols-[minmax(0,1fr)_22rem] xl:gap-x-16">
         <div className="min-w-0 space-y-12">
+          {live.game && <Scoreboard game={live.game} stale={live.stale} />}
+
           <section aria-label="Price">
             <Hero contract={selected} label={multi ? selected.label : null} pictured={pictured} />
             <div className="mt-6">
@@ -181,6 +188,7 @@ export function EventDetail({
         </div>
 
         <div className="min-w-0 space-y-12">
+          {live.game && <GameCenter game={live.game} platform={event.platform} at={live.at} />}
           <OrderBook
             platform={event.platform}
             eventId={event.eventId}

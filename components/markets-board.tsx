@@ -15,11 +15,13 @@ import {
   type MouseEvent,
   type ReactNode,
 } from "react";
+import { ScoreLine } from "@/components/live-game";
 import { anyPictured, EventImage, OutcomeImage } from "@/components/market-image";
 import { useOdds } from "@/components/odds";
 import { VenueBadge } from "@/components/venue-badge";
 import { useEventWatch, WatchMenu } from "@/components/watch-menu";
 import { formatChance, formatClock, formatClose, formatVolume } from "@/lib/markets/format";
+import { hasScore } from "@/lib/markets/live-model";
 import { chanceOf } from "@/lib/markets/model";
 import { poll } from "@/lib/markets/poll";
 import { boardApiHref, boardHref, tradeHref } from "@/lib/markets/query";
@@ -367,6 +369,8 @@ function Row({ event, watch }: { event: ListedEvent; watch: BoardWatch | null })
   const more = event.contracts.length - 1;
   // On a one-outcome event the event's own picture already stands for it.
   const lead = more > 0 ? event.contracts.find((contract) => contract.id === event.leadId) : undefined;
+  const score = event.game?.score ?? null;
+  const live = hasScore(score);
   return (
     <tr className="group hover:bg-canvas/60">
       {watch && (
@@ -387,8 +391,16 @@ function Row({ event, watch }: { event: ListedEvent; watch: BoardWatch | null })
             </Link>
             <p className="mt-1 flex min-w-0 items-center gap-2 text-xs text-muted">
               <VenueBadge platform={event.platform} short />
-              {lead?.image && <OutcomeImage picture={lead.image} label={lead.label} className="size-4 rounded-sm" />}
-              <span className="truncate">
+              {/* A game underway leads with its score. On a phone that fills the line. */}
+              {live && <ScoreLine score={score} />}
+              {lead?.image && (
+                <OutcomeImage
+                  picture={lead.image}
+                  label={lead.label}
+                  className={`size-4 rounded-sm ${live ? "hidden sm:block" : ""}`}
+                />
+              )}
+              <span className={`truncate ${live ? "hidden sm:inline" : ""}`}>
                 {event.subtitle}
                 {more > 0 && <span className="text-muted/80"> · +{more} more</span>}
               </span>
@@ -454,7 +466,11 @@ function Card({ event, watch }: { event: ListedEvent; watch: BoardWatch | null }
     <li className="group relative flex flex-col rounded-lg border border-line bg-paper p-4 transition-colors hover:border-muted">
       <div className="flex items-center gap-2 text-xs text-muted">
         <VenueBadge platform={event.platform} short />
-        <span className="truncate">{event.category}</span>
+        {hasScore(event.game?.score) ? (
+          <ScoreLine score={event.game.score} className="min-w-0" />
+        ) : (
+          <span className="truncate">{event.category}</span>
+        )}
         {watch && (
           // Above the card's link overlay.
           <span className="relative z-10 ml-auto -my-1">
@@ -475,6 +491,7 @@ function Card({ event, watch }: { event: ListedEvent; watch: BoardWatch | null }
           </Link>
         </h2>
       </div>
+
 
       {binary ? (
         <div className="mt-4">

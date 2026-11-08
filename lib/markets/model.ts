@@ -1,10 +1,11 @@
+import { polymarketGameRef } from "./live-model";
 import { marketPath } from "./query";
-import type { Contract, ListedEvent, Picture, Tick } from "./types";
+import type { Contract, GameRef, ListedEvent, Picture, Tick } from "./types";
 
 type EventDraft = Pick<
   ListedEvent,
   "platform" | "eventId" | "title" | "category" | "series" | "volume" | "images" | "contracts"
-> & { openTime?: string | null; settleTime?: string | null };
+> & { openTime?: string | null; settleTime?: string | null; game?: GameRef | null };
 
 // An event's pictures, apart from its prices: its artwork, and each
 // outcome's picture by contract id.
@@ -136,6 +137,7 @@ function summarize(draft: EventDraft): ListedEvent | null {
     href: marketPath(draft.platform, draft.eventId),
     images: draft.images,
     contracts: byChance(draft.contracts),
+    game: draft.game ?? null,
   };
 }
 
@@ -156,19 +158,28 @@ function kalshiEvent(value: unknown, volumeKey: "recent_volume" | "volume") {
   const title = str(event.event_title) ?? str(event.title);
   if (!eventId || !title || isCombo(eventId)) return null;
   const markets = asArray(event.markets).map(asRecord);
+  const category = str(event.category) ?? "Other";
 
   return summarize({
     platform: "kalshi",
     eventId,
     title,
-    category: str(event.category) ?? "Other",
+    category,
     series: str(event.series_ticker),
     volume: num(event[volumeKey]),
     images: kalshiImages(event),
     contracts: asArray(event.markets).flatMap((market) => kalshiContract(market) ?? []),
     openTime: earliest(markets.map((market) => str(market?.open_time))),
     settleTime: earliest(markets.map((market) => str(market?.expected_expiration_time))),
+    game: kalshiGameRef(event, category),
   });
+}
+
+// Kalshi's search names the milestone (the game) an event belongs to, and a
+// game's props share it. Its trade API does not, so load.ts asks search.
+function kalshiGameRef(event: Record<string, unknown>, category: string): GameRef | null {
+  const id = str(event.milestone_id);
+  return id && categoryKey(category) === "sports" ? { id, timeline: true, stats: true, score: null } : null;
 }
 
 function kalshiContract(value: unknown): Contract | null {
@@ -242,6 +253,7 @@ function polymarketEvent(value: unknown) {
     // startDate is when a game begins, not when trading opened.
     openTime: str(event.createdAt) ?? str(event.startDate),
     settleTime: str(event.endDate),
+    game: polymarketGameRef(event, eventId),
   });
 }
 
