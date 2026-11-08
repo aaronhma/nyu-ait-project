@@ -2,8 +2,13 @@
 
 ## Completed by [@aaronhma](https://github.com/aaronhma)
 
+- **ATTENTION GRADERS!** View Milestone 2 progress report at MILESTONE_02.md [here](MILESTONE_02.md).
+
+> [!NOTE]
+> I received approval from Professor Versoza to use Next.js and Supabase on Thursday, November 5, 2026.
+
 > [!WARNING]
-> The current code does not run properly as I have not fully set everything up. It will work in Milestone 2.
+> The website has major bugs and UI glitches, so do not replace your current Kalshi/Polymarket.us setup with Polytrading yet. Also, all user data will be deleted in the next database update. The goal for Milestone 3 is to fully develop all features and fix most bugs and UI problems.
 
 ## Overview
 
