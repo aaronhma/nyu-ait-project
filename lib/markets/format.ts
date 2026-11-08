@@ -73,6 +73,21 @@ export function formatStamp(iso: string): string {
   return formatEastern(iso, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 }
 
+// "Nov 7, 7:30 PM", with the year when it is not this one. Eastern time.
+export function formatWhen(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "—";
+  const year = (value: Date) =>
+    new Intl.DateTimeFormat("en-US", { year: "numeric", timeZone: "America/New_York" }).format(value);
+  return formatEastern(iso, {
+    month: "short",
+    day: "numeric",
+    ...(year(date) === year(new Date()) ? {} : { year: "numeric" }),
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
 function formatEastern(iso: string | null, options: Intl.DateTimeFormatOptions) {
   const date = new Date(iso ?? "");
   if (Number.isNaN(date.getTime())) return "—";

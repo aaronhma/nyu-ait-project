@@ -1,15 +1,25 @@
 "use client";
 
+import { Check, ChevronDown, Share } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useOdds } from "@/components/odds";
-import { OrderTicket } from "@/components/order-ticket";
+import { OrderBook, type BookPick } from "@/components/order-book";
+import { OrderTicket, sideFill, type TicketPreset } from "@/components/order-ticket";
+import { PriceChart, SERIES_VARS, type ChartLine } from "@/components/price-chart";
+import { VenueBadge } from "@/components/venue-badge";
 import { useEventWatch, WatchMenu } from "@/components/watch-menu";
-import { formatChance, formatClock, formatClose, formatVolume } from "@/lib/markets/format";
+import { formatChance, formatClock, formatWhen, formatVolume } from "@/lib/markets/format";
+import { chanceOf } from "@/lib/markets/model";
 import { poll } from "@/lib/markets/poll";
-import { VENUE_LABELS, type ListedEvent } from "@/lib/markets/types";
+import { VENUE_LABELS, type Contract, type ListedEvent } from "@/lib/markets/types";
+import type { Side } from "@/lib/trading/pricing";
 import type { TradingContext } from "@/lib/trading/portfolio";
 import type { EventWatch } from "@/lib/watchlists/store";
+
+const ring = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
+const MAX_LINES = 4;
+const FIRST_ROWS = 8;
 
 export function EventDetail({
   initial,
@@ -17,6 +27,8 @@ export function EventDetail({
   signedIn,
   trading,
   watchInitial,
+  initialOutcome = null,
+  initialSide = null,
 }: {
   initial: ListedEvent;
   fetchedAt: string;
@@ -24,12 +36,18 @@ export function EventDetail({
   trading: TradingContext | null;
   // Null for visitors, who have no watchlists.
   watchInitial: EventWatch | null;
+  // From a market card: the outcome and side to load into the ticket.
+  initialOutcome?: string | null;
+  initialSide?: Side | null;
 }) {
   const [event, setEvent] = useState(initial);
   const [at, setAt] = useState(fetchedAt);
   const [stale, setStale] = useState(false);
-  const odds = useOdds();
-  const showInterest = event.contracts.some((contract) => contract.openInterest != null);
+  const [selectedId, setSelectedId] = useState(initialOutcome ?? initial.leadId);
+  const [preset, setPreset] = useState<TicketPreset | null>(() =>
+    initialSide ? { side: initialSide, action: "buy", limit: null, nonce: 0 } : null,
+  );
+  const ticket = useRef<HTMLDivElement>(null);
   const watch = useEventWatch(event, watchInitial);
 
   useEffect(() => {
@@ -50,92 +68,527 @@ export function EventDetail({
     );
   }, [event.platform, event.eventId]);
 
+  const selected = event.contracts.find((contract) => contract.id === selectedId) ?? event.contracts[0];
+  const multi = event.contracts.length > 1;
+
+  // The likeliest open outcomes when the page loaded keep their lines (and
+  // colors) as prices move. A selected outcome off the chart takes the last slot.
+  // Settled-looking prices (above 97% or below 3%) make flat lines, so those
+  // are charted only when nothing else is.
+  const [charted] = useState(() => {
+    const open = initial.contracts.filter((contract) => contract.open);
+    const live = open.filter((contract) => {
+      const chance = chanceOf(contract);
+      return chance != null && chance > 0.03 && chance < 0.97;
+    });
+    const pool = live.length > 0 ? live : open.length > 0 ? open : initial.contracts;
+    return pool.slice(0, MAX_LINES).map((contract) => contract.id);
+  });
+  const labels = useMemo(
+    () => new Map(initial.contracts.map((contract) => [contract.id, contract.label])),
+    [initial.contracts],
+  );
+  const lines = useMemo<ChartLine[]>(() => {
+    const ids = charted.includes(selected.id)
+      ? charted
+      : [...charted.slice(0, MAX_LINES - 1), selected.id];
+    return ids.map((id, slot) => ({ id, slot, label: labels.get(id) ?? selected.label }));
+  }, [charted, selected.id, selected.label, labels]);
+  const slotOf = new Map(lines.map((line) => [line.id, line.slot]));
+  const current = useMemo(
+    () => new Map(event.contracts.map((contract) => [contract.id, chanceOf(contract)])),
+    [event.contracts],
+  );
+
+  function load(contractId: string, side: Side, limit: number | null) {
+    setSelectedId(contractId);
+    setPreset({ side, action: "buy", limit, nonce: Date.now() });
+    // On one-column layouts the ticket sits below the chart. Bring it up.
+    if (window.matchMedia("(max-width: 1023px)").matches) {
+      ticket.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }
+
   return (
     <article>
-      <p className="text-sm text-muted">
-        <Link
-          href="/markets"
-          className="rounded-sm text-ink underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-        >
-          Markets
-        </Link>
-        <span className="px-2">/</span>
-        {event.category}
-      </p>
-      <p className="mt-4 text-sm text-muted">{VENUE_LABELS[event.platform]}</p>
-      <h1 className="mt-1 max-w-3xl text-3xl font-semibold tracking-tight">{event.title}</h1>
-      <p className="mt-2 max-w-3xl text-sm text-muted">
-        {event.subtitle && <span>{event.subtitle}</span>}
-        {event.series && <span className="num ml-3">{event.series}</span>}
-        <span className={event.subtitle || event.series ? "ml-3" : ""}>
-          {event.open ? "Open" : "Closed"}
-          {event.closeTime ? `, closes ${formatClose(event.closeTime)}` : ""}
-        </span>
-      </p>
-      <p className="mt-2 text-sm text-muted">
-        Prices as of {formatClock(at)}
-        {stale ? ". The last refresh failed." : "."}
-      </p>
+      <Header event={event} at={at} stale={stale} watch={watchInitial ? watch : null} selected={selected} />
 
-      <dl className="mt-6 grid max-w-xl grid-cols-3 gap-px overflow-hidden rounded-md border border-line bg-line">
-        <Quote label="Yes bid" value={odds(event.yesBid)} tone="text-bid" />
-        <Quote label="Yes ask" value={odds(event.yesAsk)} tone="text-ask" />
-        <Quote label="Chance" value={formatChance(event.chance)} tone="text-ink" />
-      </dl>
+      <div className="mt-8 grid gap-x-10 gap-y-12 lg:grid-cols-[minmax(0,1fr)_22rem] xl:gap-x-16">
+        <div className="min-w-0 space-y-12">
+          <section aria-label="Price">
+            <Hero contract={selected} label={multi ? selected.label : null} />
+            <div className="mt-6">
+              <PriceChart
+                platform={event.platform}
+                eventId={event.eventId}
+                lines={lines}
+                current={current}
+                footer={
+                  <>
+                    <span className="num text-ink">{formatVolume(event.volume)}</span> total volume
+                  </>
+                }
+              />
+            </div>
+            <Stats contract={selected} />
+          </section>
 
-      <div className="mt-8 grid gap-8 lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-start">
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[640px] border-collapse text-left text-sm">
-            <thead className="text-muted">
-              <tr className="border-b border-line">
-                <th className="py-2 pr-3 font-medium">Outcome</th>
-                <th className="py-2 pr-3 text-right font-medium">Yes bid</th>
-                <th className="py-2 pr-3 text-right font-medium">Yes ask</th>
-                <th className="py-2 pr-3 text-right font-medium">Last</th>
-                <th className="py-2 pr-3 text-right font-medium">Volume</th>
-                {showInterest && <th className="py-2 pr-3 text-right font-medium">Open interest</th>}
-                {watchInitial && (
-                  <th className="py-2 text-right font-medium">
-                    <span className="sr-only">Watchlists</span>
-                  </th>
-                )}
-              </tr>
-            </thead>
-            <tbody>
-              {event.contracts.map((contract) => (
-                <tr key={contract.id} className="border-b border-line">
-                  <td className={`py-2.5 pr-3 ${contract.open ? "text-ink" : "text-muted"}`}>
-                    {contract.label}
-                    {!contract.open && <span className="ml-2 text-muted">Closed</span>}
-                  </td>
-                  <td className="num py-2.5 pr-3 text-right text-bid">{odds(contract.yesBid)}</td>
-                  <td className="num py-2.5 pr-3 text-right text-ask">{odds(contract.yesAsk)}</td>
-                  <td className="num py-2.5 pr-3 text-right">{odds(contract.last)}</td>
-                  <td className="num py-2.5 pr-3 text-right">{formatVolume(contract.volume)}</td>
-                  {showInterest && (
-                    <td className="num py-2.5 pr-3 text-right">{formatVolume(contract.openInterest)}</td>
-                  )}
-                  {watchInitial && (
-                    <td className="py-1.5 text-right">
-                      <WatchMenu contract={contract} watch={watch} />
-                    </td>
-                  )}
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          {multi && (
+            <Outcomes
+              contracts={openFirst(event.contracts)}
+              selectedId={selected.id}
+              slotOf={slotOf}
+              onSelect={setSelectedId}
+              onTrade={(contractId, side) => load(contractId, side, null)}
+            />
+          )}
         </div>
-        <OrderTicket event={event} signedIn={signedIn} trading={trading} />
+
+        <div ref={ticket} className="scroll-mt-4 lg:col-start-2 lg:row-span-2 lg:row-start-1">
+          <div className="lg:sticky lg:top-6">
+            <OrderTicket
+              event={event}
+              signedIn={signedIn}
+              trading={trading}
+              contractId={selected.id}
+              onContractChange={setSelectedId}
+              preset={preset}
+            />
+          </div>
+        </div>
+
+        <div className="min-w-0 space-y-12">
+          <OrderBook
+            platform={event.platform}
+            eventId={event.eventId}
+            contractId={selected.id}
+            label={selected.label}
+            last={selected.last}
+            onPick={(pick: BookPick) => load(selected.id, pick.side, pick.limit)}
+          />
+          <About event={event} contract={selected} multi={multi} />
+        </div>
       </div>
     </article>
   );
 }
 
-function Quote({ label, value, tone }: { label: string; value: string; tone: string }) {
+// Open outcomes first, each group still likeliest first.
+function openFirst(contracts: Contract[]) {
+  return [...contracts.filter((contract) => contract.open), ...contracts.filter((contract) => !contract.open)];
+}
+
+function Header({
+  event,
+  at,
+  stale,
+  watch,
+  selected,
+}: {
+  event: ListedEvent;
+  at: string;
+  stale: boolean;
+  watch: ReturnType<typeof useEventWatch> | null;
+  selected: Contract;
+}) {
   return (
-    <div className="bg-paper px-3 py-3">
-      <dt className="text-sm text-muted">{label}</dt>
-      <dd className={`num mt-1 text-2xl ${tone}`}>{value}</dd>
+    <header className="flex flex-wrap items-start justify-between gap-x-8 gap-y-4">
+      <div className="min-w-0 max-w-4xl">
+        <nav
+          aria-label="Breadcrumb"
+          className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-medium tracking-wider text-muted uppercase"
+        >
+          <Link href="/markets" className={`rounded-sm hover:text-ink ${ring}`}>
+            Markets
+          </Link>
+          <span aria-hidden className="text-line">
+            /
+          </span>
+          <span>{event.category}</span>
+          {event.series && (
+            <>
+              <span aria-hidden className="text-line">
+                /
+              </span>
+              <span className="num normal-case tracking-normal">{event.series}</span>
+            </>
+          )}
+        </nav>
+        <h1 className="mt-2 text-3xl font-semibold tracking-tight text-balance sm:text-4xl">{event.title}</h1>
+        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-muted">
+          <VenueBadge platform={event.platform} />
+          <span className={`flex items-center gap-1.5 ${event.open ? "text-bid" : ""}`}>
+            <span aria-hidden className={`size-1.5 rounded-full ${event.open ? "bg-bid" : "bg-muted"}`} />
+            {event.open ? "Open" : "Closed"}
+          </span>
+          {event.closeTime && (
+            <span>
+              Closes <span className="text-ink">{formatWhen(event.closeTime)} ET</span>
+            </span>
+          )}
+          <span className="flex items-center gap-1.5">
+            <span
+              aria-hidden
+              className={`size-1.5 rounded-full ${stale ? "bg-ask" : "bg-bid motion-safe:animate-pulse"}`}
+            />
+            {stale ? "Refresh failed, retrying" : "Live"} <span className="num">{formatClock(at)}</span>
+          </span>
+        </div>
+      </div>
+      <div className="flex items-center gap-2">
+        {watch && <WatchMenu contract={selected} watch={watch} labeled />}
+        <ShareButton />
+      </div>
+    </header>
+  );
+}
+
+function ShareButton() {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), 1800);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        void navigator.clipboard
+          ?.writeText(window.location.href)
+          .then(() => setCopied(true))
+          .catch(() => {});
+      }}
+      className={`flex h-9 items-center gap-2 rounded-md border border-line px-3 text-sm font-medium text-muted hover:border-accent ${ring}`}
+    >
+      {copied ? <Check aria-hidden className="size-4 text-bid" /> : <Share aria-hidden className="size-4" />}
+      <span aria-live="polite">{copied ? "Copied" : "Share"}</span>
+    </button>
+  );
+}
+
+// The selected outcome's chance, big, with its move over the last day.
+function Hero({ contract, label }: { contract: Contract; label: string | null }) {
+  const chance = chanceOf(contract);
+  return (
+    <div>
+      {label && <p className="truncate text-sm font-medium text-muted">{label}</p>}
+      <p className="mt-1 flex flex-wrap items-baseline gap-x-3">
+        <span className="num text-5xl font-medium tracking-tight text-ink">{formatChance(chance)}</span>
+        <span className="text-sm text-muted">chance</span>
+        <Change contract={contract} suffix="today" />
+      </p>
     </div>
+  );
+}
+
+// "▲ 3 pts", from the last price and the venue's price a day ago.
+function Change({ contract, suffix }: { contract: Contract; suffix?: string }) {
+  if (contract.last == null || contract.previous == null) return null;
+  const points = Math.round((contract.last - contract.previous) * 100);
+  if (points === 0) return suffix ? <span className="text-sm text-muted">No change {suffix}</span> : null;
+  const up = points > 0;
+  return (
+    <span className={`num text-sm ${up ? "text-bid" : "text-ask"}`}>
+      <span aria-hidden>{up ? "▲" : "▼"}</span>
+      <span className="sr-only">{up ? "Up" : "Down"}</span> {Math.abs(points)}
+      {suffix ? ` ${suffix}` : ""}
+    </span>
+  );
+}
+
+function Stats({ contract }: { contract: Contract }) {
+  const odds = useOdds();
+  const spread =
+    contract.yesAsk != null && contract.yesBid != null && contract.yesAsk >= contract.yesBid
+      ? contract.yesAsk - contract.yesBid
+      : null;
+  const items: [string, string][] = [
+    ["Last trade", odds(contract.last)],
+    ["Bid / Ask", `${odds(contract.yesBid)} / ${odds(contract.yesAsk)}`],
+    ["Spread", spread == null ? "—" : odds(spread)],
+    ["Volume", formatVolume(contract.volume)],
+    ["Open interest", formatVolume(contract.openInterest)],
+  ];
+  return (
+    <dl className="mt-6 grid grid-cols-2 gap-x-6 gap-y-4 border-t border-line pt-5 sm:grid-cols-5">
+      {items.map(([label, value]) => (
+        <div key={label} className="min-w-0">
+          <dt className="text-xs text-muted">{label}</dt>
+          <dd className="num mt-1 truncate text-base text-ink">{value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function Outcomes({
+  contracts,
+  selectedId,
+  slotOf,
+  onSelect,
+  onTrade,
+}: {
+  contracts: Contract[];
+  selectedId: string;
+  slotOf: Map<string, number>;
+  onSelect: (contractId: string) => void;
+  onTrade: (contractId: string, side: Side) => void;
+}) {
+  const odds = useOdds();
+  const [all, setAll] = useState(false);
+  const shown = all ? contracts : contracts.slice(0, FIRST_ROWS);
+
+  return (
+    <section aria-labelledby="outcomes-heading">
+      <header className="flex items-baseline justify-between gap-4">
+        <h2 id="outcomes-heading" className="text-lg font-semibold">
+          Outcomes <span className="num text-sm font-normal text-muted">{contracts.length}</span>
+        </h2>
+        <span className="text-xs text-muted">Prices to buy</span>
+      </header>
+      <div className="mt-3 hidden grid-cols-[minmax(0,1fr)_7rem_16rem] gap-x-6 border-b border-line pb-2 text-xs text-muted sm:grid">
+        <span>Outcome</span>
+        <span className="text-right">Chance</span>
+        <span />
+      </div>
+      <ul className="divide-y divide-line border-y border-line sm:border-t-0">
+        {shown.map((contract) => {
+          const active = contract.id === selectedId;
+          const slot = slotOf.get(contract.id);
+          const noPrice = contract.yesBid != null ? 1 - contract.yesBid : null;
+          return (
+            <li
+              key={contract.id}
+              onClick={() => onSelect(contract.id)}
+              className={`grid cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-center gap-x-6 gap-y-3 px-3 py-4 sm:grid-cols-[minmax(0,1fr)_7rem_16rem] ${
+                active ? "bg-paper shadow-[inset_3px_0_0_var(--color-ink)]" : "hover:bg-paper/60"
+              } ${contract.open ? "" : "opacity-60"}`}
+            >
+              <div className="min-w-0">
+                <button
+                  type="button"
+                  aria-pressed={active}
+                  onClick={(click) => {
+                    click.stopPropagation();
+                    onSelect(contract.id);
+                  }}
+                  className={`flex max-w-full items-center gap-2 rounded-sm text-left font-medium text-ink ${ring}`}
+                >
+                  {slot != null && (
+                    <span
+                      aria-hidden
+                      className="size-2.5 shrink-0 rounded-full"
+                      style={{ background: `var(${SERIES_VARS[slot]})` }}
+                    />
+                  )}
+                  <span className="truncate">{contract.label}</span>
+                </button>
+                <p className="mt-0.5 text-xs text-muted">
+                  <span className="num">{formatVolume(contract.volume)}</span> vol
+                  {!contract.open && " · Closed"}
+                </p>
+              </div>
+              <div className="text-right">
+                <p className="num text-2xl leading-7 font-medium text-ink">{formatChance(chanceOf(contract))}</p>
+                <Change contract={contract} />
+              </div>
+              <div className="col-span-2 grid grid-cols-2 gap-2 sm:col-span-1">
+                <TradeButton
+                  side="yes"
+                  price={odds(contract.yesAsk)}
+                  disabled={!contract.open || contract.yesAsk == null}
+                  onClick={() => onTrade(contract.id, "yes")}
+                />
+                <TradeButton
+                  side="no"
+                  price={odds(noPrice)}
+                  disabled={!contract.open || noPrice == null}
+                  onClick={() => onTrade(contract.id, "no")}
+                />
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+      {contracts.length > FIRST_ROWS && (
+        <button
+          type="button"
+          onClick={() => setAll(!all)}
+          className={`w-full py-3 text-sm font-medium text-muted hover:text-ink ${ring}`}
+        >
+          {all ? "Show fewer" : `Show all ${contracts.length} outcomes`}
+        </button>
+      )}
+    </section>
+  );
+}
+
+function TradeButton({
+  side,
+  price,
+  disabled,
+  onClick,
+}: {
+  side: Side;
+  price: string;
+  disabled: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={(click) => {
+        click.stopPropagation();
+        onClick();
+      }}
+      className={`flex h-10 items-center justify-center gap-1.5 rounded-lg text-sm font-semibold disabled:opacity-40 ${ring} ${sideFill[side]}`}
+    >
+      {side === "yes" ? "Yes" : "No"}
+      <span className="num">{price}</span>
+    </button>
+  );
+}
+
+function About({ event, contract, multi }: { event: ListedEvent; contract: Contract; multi: boolean }) {
+  const closes = contract.closeTime ?? event.closeTime;
+  const step = Math.min(...contract.ticks.map((tick) => tick.step));
+  const details: [string, string, boolean?][] = [
+    ["Venue", VENUE_LABELS[event.platform]],
+    ["Category", event.category.replace(/^./, (letter) => letter.toUpperCase())],
+    ["Event", event.eventId, true],
+    ["Outcome", contract.id, true],
+    ...(event.series ? ([["Series", event.series, true]] as [string, string, boolean][]) : []),
+    ["Price step", `${Math.round(step * 1000) / 10}¢`],
+  ];
+
+  return (
+    <section aria-label="About this market" className="grid gap-10">
+      <RulesSection contracts={event.contracts} selectedId={contract.id} multi={multi} />
+
+      <div className="grid gap-10 border-t border-line pt-8 sm:grid-cols-2">
+        <div>
+          <h2 className="text-lg font-semibold">Timeline and payout</h2>
+          <Timeline
+            steps={[
+              { label: "Market opened", time: event.openTime },
+              { label: "Trading closes by", time: closes },
+              {
+                label: "Expected payout",
+                time: event.settleTime,
+                fallback: "Shortly after the result is confirmed",
+              },
+            ]}
+          />
+        </div>
+        <div>
+          <h2 className="text-lg font-semibold">Details</h2>
+          <dl className="mt-3 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 text-sm">
+            {details.map(([label, value, mono]) => (
+              <div key={label} className="contents">
+                <dt className="text-muted">{label}</dt>
+                <dd className={`truncate text-right text-ink ${mono ? "num text-xs leading-5" : ""}`} title={value}>
+                  {value}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+// Opens on the outcome selected elsewhere on the page, and can switch to any other.
+function RulesSection({ contracts, selectedId, multi }: { contracts: Contract[]; selectedId: string; multi: boolean }) {
+  const [shownId, setShownId] = useState(selectedId);
+  useEffect(() => setShownId(selectedId), [selectedId]);
+  const shown = contracts.find((contract) => contract.id === shownId) ?? contracts[0];
+
+  return (
+    <div>
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <h2 className="text-lg font-semibold">Rules</h2>
+        {multi && (
+          <label className="relative min-w-0 max-w-full sm:max-w-80">
+            <span className="sr-only">Show rules for</span>
+            <select
+              value={shown.id}
+              onChange={(change) => setShownId(change.target.value)}
+              className={`h-8 w-full cursor-pointer appearance-none truncate rounded-md border border-line bg-paper pr-8 pl-3 text-sm text-ink hover:border-muted ${ring}`}
+            >
+              {contracts.map((contract) => (
+                <option key={contract.id} value={contract.id}>
+                  {contract.label}
+                  {contract.open ? "" : " (closed)"}
+                </option>
+              ))}
+            </select>
+            <ChevronDown
+              aria-hidden
+              className="pointer-events-none absolute top-1/2 right-2.5 size-4 -translate-y-1/2 text-muted"
+            />
+          </label>
+        )}
+      </div>
+      <Rules key={shown.id} text={shown.rules} />
+    </div>
+  );
+}
+
+function Rules({ text }: { text: string | null }) {
+  const [open, setOpen] = useState(false);
+  if (!text) return <p className="mt-2 text-sm text-muted">The venue has not published rules for this outcome.</p>;
+  const long = text.length > 320;
+  return (
+    <div className="mt-2">
+      <p className={`text-sm leading-relaxed whitespace-pre-line text-ink/90 ${long && !open ? "line-clamp-4" : ""}`}>
+        {text}
+      </p>
+      {long && (
+        <button
+          type="button"
+          onClick={() => setOpen(!open)}
+          className={`mt-1 rounded-sm text-sm font-medium text-accent hover:underline ${ring}`}
+        >
+          {open ? "Show less" : "Read full rules"}
+        </button>
+      )}
+    </div>
+  );
+}
+
+function Timeline({ steps }: { steps: { label: string; time: string | null; fallback?: string }[] }) {
+  const now = Date.now();
+  return (
+    <ol className="mt-3">
+      {steps.map((step, index) => {
+        const when = Date.parse(step.time ?? "");
+        const done = Number.isFinite(when) && when <= now;
+        const last = index === steps.length - 1;
+        return (
+          <li key={step.label} className="relative flex gap-3 pb-4 last:pb-0">
+            {!last && <span aria-hidden className="absolute top-3 bottom-0 left-[5px] w-px bg-line" />}
+            <span
+              aria-hidden
+              className={`relative mt-1.5 size-[11px] shrink-0 rounded-full border-2 ${
+                done ? "border-ink bg-ink" : "border-line bg-paper"
+              }`}
+            />
+            <div className="min-w-0 text-sm">
+              <p className={done ? "text-muted" : "font-medium text-ink"}>
+                {step.label}
+                <span className="sr-only">{done ? ", done" : ", upcoming"}</span>
+              </p>
+              <p className="text-muted">
+                {Number.isFinite(when) ? `${formatWhen(step.time!)} ET` : (step.fallback ?? "Not announced")}
+              </p>
+            </div>
+          </li>
+        );
+      })}
+    </ol>
   );
 }

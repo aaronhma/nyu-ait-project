@@ -12,6 +12,16 @@
   --color-accent-ink: #f4fbfb;
   --color-bid: #0e7a45;
   --color-ask: #b4332b;
+  /* Solid Yes/No buttons with white text. Light mode reuses bid and ask;
+     dark mode needs deeper shades, since its bid and ask are pastel. */
+  --color-bid-fill: #0e7a45;
+  --color-ask-fill: #b4332b;
+  /* Chart lines, one per outcome, in this fixed order. Validated for color
+     vision deficiency against the paper surface in both themes. */
+  --color-series-1: #2a78d6;
+  --color-series-2: #eb6834;
+  --color-series-3: #1baf7a;
+  --color-series-4: #eda100;
   --font-sans: var(--font-familjen), ui-sans-serif, system-ui, sans-serif;
   --font-mono: var(--font-spline), ui-monospace, monospace;
 }
@@ -26,6 +36,12 @@
   --color-accent-ink: #0e1a22;
   --color-bid: #5dca8e;
   --color-ask: #ff8d86;
+  --color-bid-fill: #15803d;
+  --color-ask-fill: #dc2626;
+  --color-series-1: #3987e5;
+  --color-series-2: #d95926;
+  --color-series-3: #199e70;
+  --color-series-4: #c98500;
 }
 
 html {

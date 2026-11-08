@@ -59,9 +59,12 @@ export function useEventWatch(event: ListedEvent, initial: EventWatch | null) {
 export function WatchMenu({
   contract,
   watch,
+  labeled = false,
 }: {
   contract: { id: string; label: string };
   watch: ReturnType<typeof useEventWatch>;
+  // A wider button that says "Watch" or "Watching" beside the icon.
+  labeled?: boolean;
 }) {
   const router = useRouter();
   const on = watch.lists.filter((list) =>
@@ -77,8 +80,15 @@ export function WatchMenu({
           ? `${contract.label}: on ${on.map((list) => list.name).join(", ")}. Change watchlists`
           : `Add ${contract.label} to a watchlist`
       }
-      trigger={<Bookmark aria-hidden className={`size-4 ${watched ? "fill-current" : ""}`} />}
-      triggerClassName={`grid size-7 place-items-center rounded-md border focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
+      trigger={
+        <>
+          <Bookmark aria-hidden className={`size-4 ${watched ? "fill-current" : ""}`} />
+          {labeled && <span className="text-sm font-medium">{watched ? "Watching" : "Watch"}</span>}
+        </>
+      }
+      triggerClassName={`${
+        labeled ? "flex h-9 items-center gap-2 px-3" : "grid size-7 place-items-center"
+      } rounded-md border focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
         watched ? "border-accent text-accent" : "border-line text-muted hover:border-accent"
       }`}
     >

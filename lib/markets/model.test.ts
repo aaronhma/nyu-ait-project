@@ -298,6 +298,14 @@ describe("board query", () => {
       q: "Fed",
       venue: "all",
       category: "sports",
+      sort: "volume",
+      page: 1,
+      view: "grid",
+    });
+    expect(parseBoardQuery({ sort: "closing", page: "99", view: "list" })).toMatchObject({
+      sort: "closing",
+      page: 5,
+      view: "list",
     });
     expect(isEventId("polymarketus", "122355")).toBe(true);
     expect(isEventId("polymarketus", "fed-decision")).toBe(false);

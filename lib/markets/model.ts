@@ -4,7 +4,7 @@ import type { Contract, ListedEvent, Tick } from "./types";
 type EventDraft = Pick<
   ListedEvent,
   "platform" | "eventId" | "title" | "category" | "series" | "volume" | "contracts"
->;
+> & { openTime?: string | null; settleTime?: string | null };
 
 const CENT_TICKS: Tick = { start: 0, end: 1, step: 0.01 };
 
@@ -96,11 +96,14 @@ function summarize(draft: EventDraft): ListedEvent | null {
     categoryKey: categoryKey(draft.category),
     series: draft.series,
     subtitle: lead.label,
+    leadId: lead.id,
     yesBid: lead.yesBid,
     yesAsk: lead.yesAsk,
     chance: chanceOf(lead),
     volume: draft.volume != null && draft.volume > 0 ? draft.volume : summed > 0 ? summed : null,
     closeTime: earliest(pool.map((contract) => contract.closeTime)),
+    openTime: draft.openTime ?? null,
+    settleTime: draft.settleTime ?? null,
     open: open.length > 0,
     href: marketPath(draft.platform, draft.eventId),
     contracts: byChance(draft.contracts),
@@ -123,6 +126,7 @@ function kalshiEvent(value: unknown, volumeKey: "recent_volume" | "volume") {
   const eventId = str(event.event_ticker);
   const title = str(event.event_title) ?? str(event.title);
   if (!eventId || !title || isCombo(eventId)) return null;
+  const markets = asArray(event.markets).map(asRecord);
 
   return summarize({
     platform: "kalshi",
@@ -132,6 +136,8 @@ function kalshiEvent(value: unknown, volumeKey: "recent_volume" | "volume") {
     series: str(event.series_ticker),
     volume: num(event[volumeKey]),
     contracts: asArray(event.markets).flatMap((market) => kalshiContract(market) ?? []),
+    openTime: earliest(markets.map((market) => str(market?.open_time))),
+    settleTime: earliest(markets.map((market) => str(market?.expected_expiration_time))),
   });
 }
 
@@ -150,12 +156,14 @@ function kalshiContract(value: unknown): Contract | null {
     yesBid: price(market.yes_bid_dollars) ?? price(market.yes_bid, 100),
     yesAsk: price(market.yes_ask_dollars) ?? price(market.yes_ask, 100),
     last: price(market.last_price_dollars) ?? price(market.last_price, 100),
+    previous: price(market.previous_price_dollars) ?? price(market.previous_price, 100),
     volume: num(market.volume_24h_fp) ?? num(market.volume_fp) ?? num(market.volume),
     openInterest: num(market.open_interest_fp) ?? num(market.open_interest),
     closeTime: str(market.close_time) ?? str(market.close_ts),
     open: !settled && ["", "active", "open", "initialized"].includes(status),
     settlement: result === "yes" ? 1 : result === "no" ? 0 : null,
     ticks: kalshiTicks(market.price_ranges),
+    rules: joinRules(str(market.rules_primary), str(market.rules_secondary)),
   };
 }
 
@@ -189,6 +197,9 @@ function polymarketEvent(value: unknown) {
     series: str(event.seriesSlug),
     volume: num(event.volume24hr) ?? num(event.volume),
     contracts: asArray(event.markets).flatMap((market) => polymarketContract(market, title) ?? []),
+    // startDate is when a game begins, not when trading opened.
+    openTime: str(event.createdAt) ?? str(event.startDate),
+    settleTime: str(event.endDate),
   });
 }
 
@@ -209,12 +220,14 @@ function polymarketContract(value: unknown, eventTitle: string): Contract | null
     yesBid,
     yesAsk,
     last: traded ?? (yesBid == null && yesAsk == null ? polymarketYesPrice(market) : null),
+    previous: null,
     volume: num(market.volume24hr) ?? num(market.volume),
     openInterest: num(market.openInterest),
     closeTime: str(market.endDate) ?? str(market.gameStartTime),
     open: !closed && market.active !== false,
     settlement: status.includes("RESOLVED") ? polymarketYesPrice(market) : null,
     ticks: [{ start: 0, end: 1, step: tickSize(market.orderPriceMinTickSize) }],
+    rules: str(market.description),
   };
 }
 
@@ -223,6 +236,11 @@ function polymarketContract(value: unknown, eventTitle: string): Contract | null
 // looking prices up by label would flip them.
 function polymarketYesPrice(market: Record<string, unknown>) {
   return price(longSides(market)[0]?.price) ?? price(stringList(market.outcomePrices)?.[0]);
+}
+
+function joinRules(primary: string | null, secondary: string | null) {
+  const parts = [primary, secondary].filter((part): part is string => Boolean(part));
+  return parts.length > 0 ? parts.join("\n\n") : null;
 }
 
 function tickSize(value: unknown) {

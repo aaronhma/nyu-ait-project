@@ -9,7 +9,11 @@ import { loadEventWatch } from "@/lib/watchlists/store";
 
 export const dynamic = "force-dynamic";
 
-type Props = { params: Promise<{ platform: string; eventId: string }> };
+type Props = {
+  params: Promise<{ platform: string; eventId: string }>;
+  // ?outcome=ID&side=yes opens the ticket on that outcome and side.
+  searchParams: Promise<{ outcome?: string; side?: string }>;
+};
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { platform, eventId } = await params;
@@ -17,7 +21,8 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   return { title: `${event ? event.title : "Market"} - Polytrading` };
 }
 
-export default async function MarketEventPage({ params }: Props) {
+export default async function MarketEventPage({ params, searchParams }: Props) {
+  const wanted = await searchParams;
   const { platform, eventId } = await params;
   const event = await loadEvent(platform, eventId).catch(() => "unavailable" as const);
 
@@ -54,6 +59,8 @@ export default async function MarketEventPage({ params }: Props) {
         signedIn={user != null}
         trading={trading}
         watchInitial={watch}
+        initialOutcome={event.contracts.some((contract) => contract.id === wanted.outcome) ? wanted.outcome! : null}
+        initialSide={wanted.side === "yes" || wanted.side === "no" ? wanted.side : null}
       />
     </section>
   );

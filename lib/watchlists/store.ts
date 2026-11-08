@@ -134,6 +134,41 @@ export async function loadEventWatch(platform: Platform, eventId: string): Promi
   };
 }
 
+// Every contract on any of the user's watchlists, tagged with its event, so
+// the markets board can mark watched events without asking per row.
+export type BoardWatch = {
+  lists: EventWatch["lists"];
+  items: (EventWatch["items"][number] & { platform: Platform; eventId: string })[];
+};
+
+export async function loadBoardWatch(): Promise<BoardWatch> {
+  const supabase = await createClient();
+  const [lists, items] = await Promise.all([
+    listWatchlists(),
+    supabase
+      .from("watchlist_items")
+      .select("watchlist_id, market_id, market:markets!inner(venue, ticker, event_ticker)")
+      .overrideTypes<
+        {
+          watchlist_id: string;
+          market_id: string;
+          market: { venue: MarketRef["venue"]; ticker: string; event_ticker: string };
+        }[],
+        { merge: false }
+      >(),
+  ]);
+  return {
+    lists: lists.map(({ id, name }) => ({ id, name })),
+    items: (items.data ?? []).map((item) => ({
+      watchlistId: item.watchlist_id,
+      contractId: item.market.ticker,
+      marketId: item.market_id,
+      platform: PLATFORM_OF[item.market.venue],
+      eventId: item.market.event_ticker,
+    })),
+  };
+}
+
 export async function createWatchlist(userId: string, rawName: unknown): Promise<Result<{ slug: string }>> {
   const checked = checkName(rawName);
   if ("error" in checked) return checked;

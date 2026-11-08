@@ -10,14 +10,15 @@ import {
   parsePolymarketList,
 } from "./model";
 import { isEventId, isPlatform } from "./query";
-import type { Board, BoardQuery, CategoryFilter, ListedEvent, Platform } from "./types";
+import type { Board, BoardQuery, CategoryFilter, ListedEvent, Platform, SortKey } from "./types";
 
 const KALSHI_TRADE = "https://external-api.kalshi.com/trade-api/v2";
 // The documented trade API cannot sort or search by text. This is the public
 // catalog Kalshi's own site searches, and it already includes yes prices.
 const KALSHI_SEARCH = "https://api.elections.kalshi.com/v1/search/series";
 const POLY_GATEWAY = "https://gateway.polymarket.us";
-const PAGE = "12";
+// Events asked of each venue per page of the board.
+const PAGE = 12;
 
 const KALSHI_CATEGORIES: Record<CategoryFilter, string[]> = {
   all: [],
@@ -40,7 +41,7 @@ const POLY_CATEGORIES: Record<CategoryFilter, string[]> = {
 };
 
 export function loadBoard(query: BoardQuery) {
-  const key = `board:${query.venue}:${query.category}:${query.q.toLowerCase()}`;
+  const key = `board:${query.venue}:${query.category}:${query.sort}:${query.page}:${query.q.toLowerCase()}`;
   return cached(key, 12_000, () => fetchBoard(query));
 }
 
@@ -62,12 +63,25 @@ async function fetchBoard(query: BoardQuery): Promise<Board> {
     kalshi.events.filter(inCategory),
     poly.events.filter((event) => inCategory(event) && matchesQuery(event, query.q)),
   );
+  const size = PAGE * query.page;
 
   return {
-    events: events.slice(0, 36),
+    events: sortEvents(events, query.sort).slice(0, size * 2),
     fetchedAt: new Date().toISOString(),
     errors: [kalshi.error, poly.error].filter((error): error is string => Boolean(error)),
+    hasMore: kalshi.events.length >= size || poly.events.length >= size,
   };
+}
+
+// Sorts what the venues sent, which is their busiest events. Ties keep the
+// interleaved order, so neither venue crowds out the other.
+function sortEvents(events: ListedEvent[], sort: SortKey) {
+  const key: Record<SortKey, (event: ListedEvent) => number> = {
+    volume: (event) => -(event.volume ?? 0),
+    closing: (event) => Date.parse(event.closeTime ?? "") || Number.POSITIVE_INFINITY,
+    tossup: (event) => (event.chance == null ? 1 : Math.abs(event.chance - 0.5)),
+  };
+  return [...events].sort((left, right) => key[sort](left) - key[sort](right));
 }
 
 // A venue that fails or is filtered out adds no events, and a failure adds an error.
@@ -84,9 +98,10 @@ async function settle(
 
 async function loadKalshi(query: BoardQuery) {
   const categories = KALSHI_CATEGORIES[query.category];
-  if (categories.length < 2) return kalshiSearch(query.q, categories[0]);
+  const size = PAGE * query.page;
+  if (categories.length < 2) return kalshiSearch(query.q, size, categories[0]);
 
-  const pages = await Promise.all(categories.map((category) => kalshiSearch(query.q, category)));
+  const pages = await Promise.all(categories.map((category) => kalshiSearch(query.q, size, category)));
   const events = pages.flat();
   // An event can be listed under more than one category. Keep the first copy.
   return events
@@ -94,21 +109,22 @@ async function loadKalshi(query: BoardQuery) {
     .sort((left, right) => (right.volume ?? 0) - (left.volume ?? 0));
 }
 
-async function kalshiSearch(q: string, category?: string) {
+async function kalshiSearch(q: string, size: number, category?: string) {
   const payload = await getJson(KALSHI_SEARCH, {
     status: "open",
-    page_size: PAGE,
+    page_size: String(size),
     query: q,
     category,
   });
   return parseKalshiSearch(payload).filter((event) => event.open);
 }
 
-async function loadPolymarket({ q, category }: BoardQuery) {
+async function loadPolymarket({ q, category, page }: BoardQuery) {
+  const limit = String(PAGE * page);
   const payload = q
-    ? await getJson(`${POLY_GATEWAY}/v1/search`, { query: q, limit: PAGE })
+    ? await getJson(`${POLY_GATEWAY}/v1/search`, { query: q, limit })
     : await getJson(`${POLY_GATEWAY}/v1/events`, {
-        limit: PAGE,
+        limit,
         active: "true",
         closed: "false",
         orderBy: "volume",

@@ -1,145 +1,557 @@
 "use client";
 
+import { ChevronDown, LayoutGrid, List, Search, X } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useState } from "react";
-import { Chip } from "@/components/chip";
+import { useRouter } from "next/navigation";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useTransition,
+  type ComponentProps,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
 import { useOdds } from "@/components/odds";
+import { VenueBadge } from "@/components/venue-badge";
+import { useEventWatch, WatchMenu } from "@/components/watch-menu";
 import { formatChance, formatClock, formatClose, formatVolume } from "@/lib/markets/format";
+import { chanceOf } from "@/lib/markets/model";
 import { poll } from "@/lib/markets/poll";
-import { boardHref } from "@/lib/markets/query";
+import { boardApiHref, boardHref, tradeHref } from "@/lib/markets/query";
 import {
   CATEGORIES,
   CATEGORY_LABELS,
+  MAX_PAGES,
+  SORT_LABELS,
+  SORTS,
   VENUE_LABELS,
   VENUES,
   type Board,
   type BoardQuery,
+  type ListedEvent,
+  type SortKey,
 } from "@/lib/markets/types";
+import type { BoardWatch, EventWatch } from "@/lib/watchlists/store";
 
-export function MarketsBoard({ initial, query }: { initial: Board; query: BoardQuery }) {
+const focusRing = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
+
+// Filter changes run in a transition, so the current board stays on screen
+// (dimmed) until the next one is ready, instead of the page going blank.
+const NavContext = createContext<(href: string) => void>(() => {});
+
+function NavLink({
+  href,
+  className,
+  children,
+  ...rest
+}: { href: string; className: string; children: ReactNode } & Omit<ComponentProps<typeof Link>, "href">) {
+  const navigate = useContext(NavContext);
+  function onClick(event: MouseEvent<HTMLAnchorElement>) {
+    // Let new-tab clicks through.
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+    event.preventDefault();
+    navigate(href);
+  }
+  return (
+    <Link href={href} onClick={onClick} scroll={false} prefetch={false} className={className} {...rest}>
+      {children}
+    </Link>
+  );
+}
+
+export function MarketsBoard({
+  initial,
+  query,
+  watch,
+}: {
+  initial: Board;
+  query: BoardQuery;
+  watch: BoardWatch | null;
+}) {
+  const router = useRouter();
   const [board, setBoard] = useState(initial);
   const [stale, setStale] = useState(false);
-  const odds = useOdds();
+  const [pending, startTransition] = useTransition();
 
   useEffect(() => {
     setBoard(initial);
     setStale(false);
   }, [initial]);
 
-  // The API takes the same filters as this page.
-  useEffect(() => poll<Board>(`/api${boardHref(query)}`, 15_000, setBoard, setStale), [query]);
+  const apiHref = boardApiHref(query);
+  useEffect(() => poll<Board>(apiHref, 15_000, setBoard, setStale), [apiHref]);
+
+  const navigate = (href: string) => startTransition(() => router.push(href, { scroll: false }));
+  const filtered = query.q !== "" || query.venue !== "all" || query.category !== "all";
 
   return (
-    <div>
-      <form action="/markets" className="mt-6 flex flex-wrap items-center gap-3" key={boardHref(query)}>
-        <label className="sr-only" htmlFor="market-search">
-          Search markets
-        </label>
-        <input
-          id="market-search"
-          name="q"
-          defaultValue={query.q}
-          placeholder='Search, for example "fed" or "lakers"'
-          className="min-w-0 flex-1 rounded-md border border-line bg-paper px-3 py-2 text-sm text-ink outline-none focus-visible:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:max-w-md"
-        />
-        {query.venue !== "all" && <input type="hidden" name="venue" value={query.venue} />}
-        {query.category !== "all" && <input type="hidden" name="category" value={query.category} />}
-        <button
-          type="submit"
-          className="rounded-md bg-accent px-4 py-2 text-sm font-medium text-accent-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
-        >
-          Search
-        </button>
-      </form>
+    <NavContext value={navigate}>
+      <Toolbar query={query} />
 
-      <div className="mt-4 flex flex-wrap gap-2">
-        {VENUES.map((venue) => (
-          <Chip key={venue} href={boardHref(query, { venue })} active={query.venue === venue}>
-            {VENUE_LABELS[venue]}
-          </Chip>
-        ))}
-      </div>
-      <div className="mt-2 flex flex-wrap gap-2">
-        {CATEGORIES.map((category) => (
-          <Chip key={category} href={boardHref(query, { category })} active={query.category === category}>
-            {CATEGORY_LABELS[category]}
-          </Chip>
-        ))}
+      <nav aria-label="Categories" className="mt-5 border-b border-line">
+        <ul className="-mb-px flex gap-6 overflow-x-auto [scrollbar-width:none]">
+          {CATEGORIES.map((category) => {
+            const active = query.category === category;
+            return (
+              <li key={category} className="shrink-0">
+                <NavLink
+                  href={boardHref(query, { category })}
+                  aria-current={active ? "page" : undefined}
+                  className={`block border-b-2 pt-1 pb-2.5 text-sm whitespace-nowrap ${focusRing} ${
+                    active ? "border-ink font-medium text-ink" : "border-transparent text-muted hover:text-ink"
+                  }`}
+                >
+                  {CATEGORY_LABELS[category]}
+                </NavLink>
+              </li>
+            );
+          })}
+        </ul>
+      </nav>
+
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-sm text-muted">
+        <p aria-live="polite">
+          <span className="num text-ink">{board.events.length}</span>{" "}
+          {board.events.length === 1 ? "market" : "markets"}
+          {query.q && (
+            <>
+              {" "}
+              matching <span className="text-ink">&ldquo;{query.q}&rdquo;</span>
+            </>
+          )}
+        </p>
+        <p className="flex items-center gap-2">
+          <span
+            aria-hidden
+            className={`size-1.5 rounded-full ${stale ? "bg-ask" : "bg-bid motion-safe:animate-pulse"}`}
+          />
+          {stale ? "Refresh failed, retrying" : "Live Data"}
+          <span className="text-line">|</span>
+          <span className="num">{formatClock(board.fetchedAt)}</span>
+        </p>
       </div>
 
-      <p className="mt-4 text-sm text-muted">
-        {board.events.length === 0
-          ? "No open events"
-          : `${board.events.length} open events`}
-        . Prices as of {formatClock(board.fetchedAt)}.
-        {stale ? " The last refresh failed." : ""}
-      </p>
       {board.errors.map((error) => (
-        <p key={error} role="alert" className="mt-2 text-sm text-ask">
-          {error}
+        <p key={error} role="alert" className="mt-3 rounded-md border border-ask/40 px-3 py-2 text-sm text-ask">
+          {error} Showing the other venue only.
         </p>
       ))}
 
-      {board.events.length > 0 ? (
-        <div className="mt-4 overflow-x-auto">
-          <table className="w-full min-w-[720px] border-collapse text-left text-sm">
-            <thead className="text-muted">
-              <tr className="border-b border-line">
-                <th className="py-2 pr-3 font-medium">Venue</th>
-                <th className="py-2 pr-3 font-medium">Market</th>
-                <th className="py-2 pr-3 text-right font-medium">Yes bid</th>
-                <th className="py-2 pr-3 text-right font-medium">Yes ask</th>
-                <th className="py-2 pr-3 font-medium">Chance</th>
-                <th className="py-2 pr-3 text-right font-medium">Volume</th>
-                <th className="py-2 text-right font-medium">Closes</th>
-              </tr>
-            </thead>
-            <tbody>
-              {board.events.map((event) => (
-                <tr key={`${event.platform}:${event.eventId}`} className="border-b border-line">
-                  <td className="py-3 pr-3 align-top text-muted">{VENUE_LABELS[event.platform]}</td>
-                  <td className="relative py-3 pr-3 align-top">
-                    <Link
-                      href={event.href}
-                      prefetch={false}
-                      className="font-medium text-ink after:absolute after:inset-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-                    >
-                      {event.title}
-                    </Link>
-                    {event.subtitle && <p className="mt-0.5 text-muted">{event.subtitle}</p>}
-                  </td>
-                  <td className="num py-3 pr-3 text-right align-top text-bid">
-                    {odds(event.yesBid)}
-                  </td>
-                  <td className="num py-3 pr-3 text-right align-top text-ask">
-                    {odds(event.yesAsk)}
-                  </td>
-                  <td className="py-3 pr-3 align-top">
-                    <span className="flex items-center gap-2">
-                      <span className="num w-12">{formatChance(event.chance)}</span>
-                      <span className="h-1.5 w-14 overflow-hidden rounded-full bg-line">
-                        <span
-                          className="block h-full bg-accent"
-                          style={{ width: `${Math.max(0, Math.min(100, Math.round((event.chance ?? 0) * 100)))}%` }}
-                        />
-                      </span>
-                    </span>
-                  </td>
-                  <td className="num py-3 pr-3 text-right align-top">{formatVolume(event.volume)}</td>
-                  <td className="num py-3 text-right align-top text-muted">
-                    {formatClose(event.closeTime)}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+      <div aria-busy={pending} className={`mt-3 transition-opacity ${pending ? "opacity-50" : ""}`}>
+        {board.events.length === 0 ? (
+          <Empty
+            searched={query.q !== ""}
+            clearHref={filtered ? boardHref(query, { q: "", venue: "all", category: "all" }) : null}
+          />
+        ) : query.view === "grid" ? (
+          <Grid events={board.events} watch={watch} />
+        ) : (
+          <Table events={board.events} watch={watch} />
+        )}
+      </div>
+
+      {board.events.length > 0 && board.hasMore && query.page < MAX_PAGES && (
+        <div className="mt-6 flex justify-center">
+          <NavLink
+            href={boardHref(query, { page: query.page + 1 })}
+            className={`pressable rounded-md border border-line bg-paper px-5 py-2 text-sm font-medium text-ink hover:border-muted ${focusRing}`}
+          >
+            {pending ? "Loading…" : "Load more"}
+          </NavLink>
+        </div>
+      )}
+    </NavContext>
+  );
+}
+
+function Toolbar({ query }: { query: BoardQuery }) {
+  const navigate = useContext(NavContext);
+  const input = useRef<HTMLInputElement>(null);
+  const [text, setText] = useState(query.q);
+
+  useEffect(() => setText(query.q), [query.q]);
+
+  // "/" jumps to search, as on most market sites.
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      const target = event.target as HTMLElement;
+      if (event.key !== "/" || target.closest("input, textarea, select, [contenteditable]")) return;
+      event.preventDefault();
+      input.current?.focus();
+    }
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, []);
+
+  return (
+    <div className="mt-6 flex flex-wrap items-center gap-2">
+      <form
+        role="search"
+        action="/markets"
+        className="relative min-w-0 grow basis-full sm:basis-72"
+        onSubmit={(event) => {
+          event.preventDefault();
+          navigate(boardHref(query, { q: text.trim() }));
+        }}
+      >
+        <label className="sr-only" htmlFor="market-search">
+          Search markets
+        </label>
+        <Search aria-hidden className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted" />
+        <input
+          ref={input}
+          id="market-search"
+          name="q"
+          type="search"
+          value={text}
+          onChange={(event) => setText(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") event.currentTarget.blur();
+          }}
+          placeholder="Search both venues: fed, nyc weather, lakers"
+          autoComplete="off"
+          className="h-9 w-full rounded-md border border-line bg-paper pr-16 pl-9 text-sm text-ink outline-none placeholder:text-muted/80 focus-visible:border-accent [&::-webkit-search-cancel-button]:hidden"
+        />
+        {text ? (
+          <button
+            type="button"
+            aria-label="Clear search"
+            onClick={() => {
+              setText("");
+              if (query.q) navigate(boardHref(query, { q: "" }));
+              input.current?.focus();
+            }}
+            className={`absolute top-1/2 right-2 grid size-6 -translate-y-1/2 place-items-center rounded text-muted hover:text-ink ${focusRing}`}
+          >
+            <X aria-hidden className="size-4" />
+          </button>
+        ) : (
+          <kbd className="num pointer-events-none absolute top-1/2 right-2 hidden -translate-y-1/2 rounded border border-line px-1.5 text-xs text-muted sm:block">
+            /
+          </kbd>
+        )}
+      </form>
+
+      <Segmented label="Venue">
+        {VENUES.map((venue) => (
+          <SegmentLink key={venue} href={boardHref(query, { venue })} active={query.venue === venue}>
+            {venue === "all" ? "All" : VENUE_LABELS[venue]}
+          </SegmentLink>
+        ))}
+      </Segmented>
+
+      <div className="relative">
+        <label className="sr-only" htmlFor="market-sort">
+          Sort by
+        </label>
+        <select
+          id="market-sort"
+          value={query.sort}
+          onChange={(event) => navigate(boardHref(query, { sort: event.target.value as SortKey }))}
+          className={`h-9 cursor-pointer appearance-none rounded-md border border-line bg-paper pr-8 pl-3 text-sm text-ink hover:border-muted ${focusRing}`}
+        >
+          {SORTS.map((sort) => (
+            <option key={sort} value={sort}>
+              {SORT_LABELS[sort]}
+            </option>
+          ))}
+        </select>
+        <ChevronDown aria-hidden className="pointer-events-none absolute top-1/2 right-2.5 size-4 -translate-y-1/2 text-muted" />
+      </div>
+
+      <Segmented label="Layout">
+        <SegmentLink href={boardHref(query, { view: "grid", page: query.page })} active={query.view === "grid"} title="Cards">
+          <LayoutGrid aria-hidden className="size-4" />
+          <span className="sr-only">Cards</span>
+        </SegmentLink>
+        <SegmentLink href={boardHref(query, { view: "list", page: query.page })} active={query.view === "list"} title="List">
+          <List aria-hidden className="size-4" />
+          <span className="sr-only">List</span>
+        </SegmentLink>
+      </Segmented>
+    </div>
+  );
+}
+
+function Segmented({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div role="group" aria-label={label} className="flex h-9 items-center gap-0.5 rounded-md border border-line bg-paper p-0.5">
+      {children}
+    </div>
+  );
+}
+
+function SegmentLink({
+  href,
+  active,
+  title,
+  children,
+}: {
+  href: string;
+  active: boolean;
+  title?: string;
+  children: ReactNode;
+}) {
+  return (
+    <NavLink
+      href={href}
+      title={title}
+      aria-current={active ? "true" : undefined}
+      className={`flex h-full items-center rounded px-2.5 text-sm whitespace-nowrap ${focusRing} ${
+        active ? "bg-ink font-medium text-canvas" : "text-muted hover:text-ink"
+      }`}
+    >
+      {children}
+    </NavLink>
+  );
+}
+
+// One event's slice of the board-wide watch data. Memoized, since the watch
+// hook resets whenever this object changes.
+function useRowWatch(watch: BoardWatch | null, event: ListedEvent): EventWatch | null {
+  return useMemo(
+    () =>
+      watch && {
+        lists: watch.lists,
+        items: watch.items.filter((item) => item.platform === event.platform && item.eventId === event.eventId),
+      },
+    [watch, event.platform, event.eventId],
+  );
+}
+
+function RowWatch({ event, watch }: { event: ListedEvent; watch: BoardWatch }) {
+  const state = useEventWatch(event, useRowWatch(watch, event));
+  return <WatchMenu contract={{ id: event.leadId, label: event.subtitle ?? event.title }} watch={state} />;
+}
+
+function Table({ events, watch }: { events: ListedEvent[]; watch: BoardWatch | null }) {
+  const th = "px-3 py-2.5 text-xs font-medium tracking-wide text-muted uppercase";
+  return (
+    <div className="overflow-hidden rounded-lg border border-line bg-paper">
+      <table className="w-full table-fixed border-collapse text-left text-sm">
+        <thead className="border-b border-line">
+          <tr>
+            {watch && (
+              <th className={`${th} w-11`}>
+                <span className="sr-only">Watch</span>
+              </th>
+            )}
+            <th className={th}>Market</th>
+            <th className={`${th} hidden w-20 text-right md:table-cell`}>Yes bid</th>
+            <th className={`${th} hidden w-20 text-right md:table-cell`}>Yes ask</th>
+            <th className={`${th} w-20 sm:w-36`}>Chance</th>
+            <th className={`${th} hidden w-24 text-right sm:table-cell`}>Volume</th>
+            <th className={`${th} hidden w-20 text-right lg:table-cell`}>Closes</th>
+            <th className={`${th} hidden w-24 sm:table-cell`}>
+              <span className="sr-only">Trade</span>
+            </th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-line">
+          {events.map((event) => (
+            <Row key={`${event.platform}:${event.eventId}`} event={event} watch={watch} />
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function Row({ event, watch }: { event: ListedEvent; watch: BoardWatch | null }) {
+  const odds = useOdds();
+  const more = event.contracts.length - 1;
+  return (
+    <tr className="group hover:bg-canvas/60">
+      {watch && (
+        <td className="py-3 pl-3 align-middle">
+          <RowWatch event={event} watch={watch} />
+        </td>
+      )}
+      <td className="relative px-3 py-3 align-middle">
+        <Link
+          href={event.href}
+          prefetch={false}
+          className={`block truncate font-medium text-ink after:absolute after:inset-0 group-hover:underline group-hover:underline-offset-4 ${focusRing}`}
+        >
+          {event.title}
+        </Link>
+        <p className="mt-1 flex min-w-0 items-center gap-2 text-xs text-muted">
+          <VenueBadge platform={event.platform} short />
+          <span className="truncate">
+            {event.subtitle}
+            {more > 0 && <span className="text-muted/80"> · +{more} more</span>}
+          </span>
+        </p>
+      </td>
+      <td className="num hidden px-3 py-3 text-right align-middle text-bid md:table-cell">{odds(event.yesBid)}</td>
+      <td className="num hidden px-3 py-3 text-right align-middle text-ask md:table-cell">{odds(event.yesAsk)}</td>
+      <td className="px-3 py-3 align-middle">
+        <span className="flex items-center gap-2.5">
+          <span className="num w-9 shrink-0 text-ink">{formatChance(event.chance)}</span>
+          <Bar value={event.chance} className="hidden w-16 sm:block" />
+        </span>
+      </td>
+      <td className="num hidden px-3 py-3 text-right align-middle sm:table-cell">{formatVolume(event.volume)}</td>
+      <td className="num hidden px-3 py-3 text-right align-middle text-muted lg:table-cell">
+        {formatClose(event.closeTime)}
+      </td>
+      <td className="relative hidden py-3 pr-3 pl-1 text-right align-middle sm:table-cell">
+        {/* Above the title link's overlay, which covers only its own cell. */}
+        <Link
+          href={event.href}
+          prefetch={false}
+          tabIndex={-1}
+          className="pressable inline-flex h-7 items-center rounded-md border border-line px-3 text-xs font-medium text-ink group-hover:border-ink group-hover:bg-ink group-hover:text-canvas"
+        >
+          Trade
+        </Link>
+      </td>
+    </tr>
+  );
+}
+
+function Bar({ value, className = "" }: { value: number | null; className?: string }) {
+  const width = Math.max(0, Math.min(100, Math.round((value ?? 0) * 100)));
+  return (
+    <span aria-hidden className={`h-1 overflow-hidden rounded-full bg-line ${className}`}>
+      <span className="block h-full rounded-full bg-accent" style={{ width: `${width}%` }} />
+    </span>
+  );
+}
+
+function Grid({ events, watch }: { events: ListedEvent[]; watch: BoardWatch | null }) {
+  return (
+    <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      {events.map((event) => (
+        <Card key={`${event.platform}:${event.eventId}`} event={event} watch={watch} />
+      ))}
+    </ul>
+  );
+}
+
+function Card({ event, watch }: { event: ListedEvent; watch: BoardWatch | null }) {
+  const odds = useOdds();
+  const binary = event.contracts.length === 1;
+  const shown = event.contracts.filter((contract) => contract.open).slice(0, 3);
+  const hidden = event.contracts.length - shown.length;
+  const noAsk = event.yesBid != null ? 1 - event.yesBid : null;
+
+  return (
+    <li className="group relative flex flex-col rounded-lg border border-line bg-paper p-4 transition-colors hover:border-muted">
+      <div className="flex items-center gap-2 text-xs text-muted">
+        <VenueBadge platform={event.platform} short />
+        <span className="truncate">{event.category}</span>
+        {watch && (
+          // Above the card's link overlay.
+          <span className="relative z-10 ml-auto -my-1">
+            <RowWatch event={event} watch={watch} />
+          </span>
+        )}
+      </div>
+
+      <h2 className="mt-2.5 line-clamp-2 min-h-10 leading-5 font-medium text-ink">
+        <Link
+          href={event.href}
+          prefetch={false}
+          className={`after:absolute after:inset-0 after:rounded-lg group-hover:underline group-hover:underline-offset-4 ${focusRing}`}
+        >
+          {event.title}
+        </Link>
+      </h2>
+
+      {binary ? (
+        <div className="mt-4">
+          <div className="flex items-baseline justify-between">
+            <span className="num text-2xl text-ink">{formatChance(event.chance)}</span>
+            <span className="text-xs text-muted">chance</span>
+          </div>
+          <Bar value={event.chance} className="mt-2 block w-full" />
+          <div className="relative z-10 mt-4 grid grid-cols-2 gap-2 text-sm font-medium">
+            <Link
+              href={tradeHref(event.href, event.leadId, "yes")}
+              prefetch={false}
+              aria-label={`Buy Yes at ${odds(event.yesAsk)}`}
+              className={`pressable flex h-9 items-center justify-between rounded-md bg-bid/10 px-3 text-bid hover:bg-bid-fill hover:text-white ${focusRing}`}
+            >
+              Yes <span className="num">{odds(event.yesAsk)}</span>
+            </Link>
+            <Link
+              href={tradeHref(event.href, event.leadId, "no")}
+              prefetch={false}
+              aria-label={`Buy No at ${odds(noAsk)}`}
+              className={`pressable flex h-9 items-center justify-between rounded-md bg-ask/10 px-3 text-ask hover:bg-ask-fill hover:text-white ${focusRing}`}
+            >
+              No <span className="num">{odds(noAsk)}</span>
+            </Link>
+          </div>
         </div>
       ) : (
-        <p className="mt-8 max-w-md text-muted">
-          {query.q
-            ? "Nothing open matches that search."
-            : "No open events are available for this filter."}
-        </p>
+        <ul className="mt-3 space-y-1.5 text-sm">
+          {shown.map((contract) => {
+            const chance = chanceOf(contract);
+            return (
+              <li key={contract.id}>
+                {/* The whole row opens the market on this outcome, ready to buy Yes.
+                    It sits above the card's own link overlay. */}
+                <Link
+                  href={tradeHref(event.href, contract.id, "yes")}
+                  prefetch={false}
+                  aria-label={`Trade ${contract.label}, ${odds(chance)}`}
+                  className={`group/outcome relative z-10 flex items-center gap-2 rounded ${focusRing}`}
+                >
+                  <span className="relative flex min-w-0 flex-1 items-center overflow-hidden rounded px-2 py-1.5">
+                    <span
+                      aria-hidden
+                      className="absolute inset-y-0 left-0 bg-accent/10"
+                      style={{ width: `${Math.round((chance ?? 0) * 100)}%` }}
+                    />
+                    <span className="relative truncate text-ink group-hover/outcome:underline group-hover/outcome:underline-offset-4">
+                      {contract.label}
+                    </span>
+                  </span>
+                  <span className="num flex h-8 w-16 shrink-0 items-center justify-center rounded-md border border-bid/40 text-sm font-medium text-bid transition-colors group-hover/outcome:border-transparent group-hover/outcome:bg-bid-fill group-hover/outcome:text-white">
+                    {odds(chance)}
+                  </span>
+                </Link>
+              </li>
+            );
+          })}
+          {hidden > 0 && <li className="px-2 text-xs text-muted">+{hidden} more</li>}
+        </ul>
+      )}
+
+      <div className="mt-auto pt-4">
+        <div className="flex items-center justify-between border-t border-line pt-3 text-xs text-muted">
+          <span>
+            <span className="num text-ink">{formatVolume(event.volume)}</span> vol
+          </span>
+          <span>
+            Closes <span className="num">{formatClose(event.closeTime)}</span>
+          </span>
+        </div>
+      </div>
+    </li>
+  );
+}
+
+function Empty({ searched, clearHref }: { searched: boolean; clearHref: string | null }) {
+  return (
+    <div className="rounded-lg border border-dashed border-line px-6 py-14 text-center">
+      <p className="font-medium text-ink">{searched ? "No open markets match that search" : "No open markets here"}</p>
+      <p className="mt-1 text-sm text-muted">
+        {searched ? "Try fewer or different words, or search another venue." : "Try another category or venue."}
+      </p>
+      {clearHref && (
+        <NavLink
+          href={clearHref}
+          className={`pressable mt-5 inline-flex rounded-md border border-line bg-paper px-4 py-2 text-sm font-medium text-ink hover:border-muted ${focusRing}`}
+        >
+          Clear filters
+        </NavLink>
       )}
     </div>
   );
