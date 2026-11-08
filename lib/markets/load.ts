@@ -9,6 +9,9 @@ import {
   parseKalshiSearch,
   parsePolymarketEvent,
   parsePolymarketList,
+  picturesOf,
+  withPictures,
+  type EventPictures,
 } from "./model";
 import { isEventId, isPlatform } from "./query";
 import type { Board, BoardQuery, CategoryFilter, ListedEvent, Platform, SortKey } from "./types";
@@ -66,6 +69,15 @@ function withLikeliest(event: ListedEvent): ListedEvent {
   const top = event.contracts.find((contract) => contract.open && chanceOf(contract) != null);
   if (!top) return event;
   return { ...event, subtitle: top.label, leadId: top.id, yesBid: top.yesBid, yesAsk: top.yesAsk, chance: chanceOf(top) };
+}
+
+// An event's pictures, kept for half an hour. The portfolio shows them for
+// every market traded, settled ones included, on every refresh.
+export function loadEventPictures(platform: Platform, eventId: string): Promise<EventPictures | null> {
+  return cached(`pictures:${platform}:${eventId}`, 30 * 60_000, async () => {
+    const event = await loadEvent(platform, eventId);
+    return event ? picturesOf(event) : null;
+  });
 }
 
 // Null for an unknown platform, a malformed id, or an event the exchange does not list.
@@ -160,15 +172,33 @@ async function loadPolymarket({ q, category, page }: BoardQuery) {
 async function fetchEvent(platform: Platform, eventId: string) {
   const id = encodeURIComponent(eventId);
   if (platform === "kalshi") {
-    return parseKalshiEvent(
-      await getJson(`${KALSHI_TRADE}/events/${id}`, { with_nested_markets: "true" }),
-    );
+    const [payload, pictures] = await Promise.all([
+      getJson(`${KALSHI_TRADE}/events/${id}`, { with_nested_markets: "true" }),
+      // The page still loads without pictures.
+      kalshiPictures(eventId).catch(() => null),
+    ]);
+    const event = parseKalshiEvent(payload);
+    return event && withPictures(event, pictures);
   }
   return parsePolymarketEvent(await getJson(`${POLY_GATEWAY}/v1/events/${id}`));
 }
 
+// The trade API sends no pictures. Kalshi's search does, and finds an event by
+// its ticker, open or settled. Pictures rarely change, so they are kept longer.
+function kalshiPictures(eventId: string) {
+  return cached(`kalshi-pictures:${eventId}`, 10 * 60_000, async () => {
+    const payload = await getJson(KALSHI_SEARCH, { query: eventId, page_size: "5" }, 5_000);
+    const listed = parseKalshiSearch(payload).find((event) => event.eventId === eventId);
+    return listed ? picturesOf(listed) : null;
+  });
+}
+
 // Empty and missing params are left out. A list repeats its key. A 404 is null.
-async function getJson(base: string, params: Record<string, string | string[] | undefined> = {}) {
+async function getJson(
+  base: string,
+  params: Record<string, string | string[] | undefined> = {},
+  timeoutMs = 12_000,
+) {
   const url = new URL(base);
   for (const [key, value] of Object.entries(params)) {
     for (const item of Array.isArray(value) ? value : [value]) {
@@ -178,7 +208,7 @@ async function getJson(base: string, params: Record<string, string | string[] | 
   const response = await fetch(url, {
     headers: { accept: "application/json", "user-agent": "polytrading" },
     cache: "no-store",
-    signal: AbortSignal.timeout(12_000),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   if (response.status === 404) return null;
   if (!response.ok) throw new Error(`HTTP ${response.status}`);

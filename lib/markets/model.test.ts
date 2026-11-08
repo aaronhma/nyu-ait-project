@@ -8,6 +8,8 @@ import {
   parseKalshiEvent,
   parseKalshiSearch,
   parsePolymarketEvent,
+  picturesOf,
+  withPictures,
 } from "./model";
 import { isEventId, marketPath, parseBoardQuery } from "./query";
 
@@ -260,6 +262,136 @@ describe("settlement and ticks", () => {
     expect(contract?.last).toBe(1);
     expect(contract?.open).toBe(false);
     expect(contract?.ticks).toEqual([{ start: 0, end: 1, step: 0.001 }]);
+  });
+});
+
+describe("pictures", () => {
+  const KALSHI = "https://assets.kalshi.com";
+
+  it("reads Kalshi artwork and outcome pictures from search, with dark versions", () => {
+    const [event] = parseKalshiSearch({
+      current_page: [
+        {
+          event_ticker: "KXNBAGAME-26NOV08SASOKC",
+          event_title: "San Antonio vs Oklahoma City",
+          series_ticker: "KXNBAGAME",
+          product_metadata: { image_url: `${KALSHI}/series-images-webp/KXNBAGAME.webp?v=1` },
+          markets: [
+            {
+              ticker: "KXNBAGAME-26NOV08SASOKC-SAS",
+              yes_bid_dollars: "0.4000",
+              image_url_light_mode: `${KALSHI}/structured_targets/NBA_SAS_Official_Light.webp`,
+              image_url_dark_mode: `${KALSHI}/structured_targets/NBA_SAS_Official_Dark.webp`,
+            },
+            {
+              ticker: "KXNBAGAME-26NOV08SASOKC-OKC",
+              yes_bid_dollars: "0.5800",
+              image_url_light_mode: `${KALSHI}/structured_targets/NBA_OKC.webp`,
+              image_url_dark_mode: `${KALSHI}/structured_targets/NBA_OKC.webp`,
+            },
+            // Not https, so not shown.
+            { ticker: "KXNBAGAME-26NOV08SASOKC-TIE", image_url_light_mode: "javascript:alert(1)" },
+          ],
+        },
+      ],
+    });
+    const byId = new Map(event?.contracts.map((contract) => [contract.id, contract.image]));
+
+    expect(event?.images).toEqual([{ src: `${KALSHI}/series-images-webp/KXNBAGAME.webp?v=1`, dark: null }]);
+    expect(byId.get("KXNBAGAME-26NOV08SASOKC-SAS")).toEqual({
+      src: `${KALSHI}/structured_targets/NBA_SAS_Official_Light.webp`,
+      dark: `${KALSHI}/structured_targets/NBA_SAS_Official_Dark.webp`,
+    });
+    // The same picture for both themes is not a dark version.
+    expect(byId.get("KXNBAGAME-26NOV08SASOKC-OKC")?.dark).toBeNull();
+    expect(byId.get("KXNBAGAME-26NOV08SASOKC-TIE")).toBeNull();
+  });
+
+  it("gives a Kalshi trade API event its series artwork, then borrows search's pictures", () => {
+    const event = parseKalshiEvent({
+      event: {
+        event_ticker: "KXFEDCHAIR-27",
+        title: "Who will chair the Fed?",
+        series_ticker: "KXFEDCHAIR",
+        markets: [
+          { ticker: "KXFEDCHAIR-27-KH", yes_sub_title: "Kevin Hassett", yes_bid_dollars: "0.4000" },
+          { ticker: "KXFEDCHAIR-27-KW", yes_sub_title: "Kevin Warsh", yes_bid_dollars: "0.3000" },
+        ],
+      },
+    });
+    expect(event?.images).toEqual([{ src: `${KALSHI}/series-images-webp/KXFEDCHAIR.webp`, dark: null }]);
+    expect(event?.contracts.every((contract) => contract.image == null)).toBe(true);
+
+    const [listed] = parseKalshiSearch({
+      current_page: [
+        {
+          event_ticker: "KXFEDCHAIR-27",
+          event_title: "Who will chair the Fed?",
+          product_metadata: { custom_image_url: "https://kalshi-public-docs.s3.amazonaws.com/override.webp" },
+          markets: [
+            { ticker: "KXFEDCHAIR-27-KH", image_url_light_mode: `${KALSHI}/market-images/KXFEDCHAIR-27-KH.png` },
+            { ticker: "KXFEDCHAIR-27-KW" },
+          ],
+        },
+      ],
+    });
+    const merged = event && listed ? withPictures(event, picturesOf(listed)) : null;
+    const byId = new Map(merged?.contracts.map((contract) => [contract.id, contract]));
+
+    // The override beats the series artwork.
+    expect(merged?.images[0]?.src).toBe("https://kalshi-public-docs.s3.amazonaws.com/override.webp");
+    expect(byId.get("KXFEDCHAIR-27-KH")?.image?.src).toBe(`${KALSHI}/market-images/KXFEDCHAIR-27-KH.png`);
+    expect(byId.get("KXFEDCHAIR-27-KW")?.image).toBeNull();
+    // Prices still come from the trade API.
+    expect(byId.get("KXFEDCHAIR-27-KH")?.yesBid).toBe(0.4);
+    expect(event && withPictures(event, null)).toBe(event);
+  });
+
+  it("reads Polymarket artwork, outcome pictures, and a game's two team logos", () => {
+    const futures = parsePolymarketEvent({
+      id: 17730,
+      title: "2027 Pro Football Champion",
+      image: "https://static.polymarket.us/images/super-bowl-winner.png",
+      teams: [{ logo: "https://x.test/ARI.png" }, { logo: "https://x.test/ATL.png" }, { logo: "https://x.test/BAL.png" }],
+      markets: [
+        {
+          slug: "bills",
+          title: "Buffalo Bills",
+          active: true,
+          image: "https://polymarket-upload.s3.us-east-2.amazonaws.com/us-logos/NFL/Bills.png",
+          bestBidQuote: { value: "0.1500" },
+        },
+      ],
+    });
+    expect(futures?.images).toEqual([{ src: "https://static.polymarket.us/images/super-bowl-winner.png", dark: null }]);
+    expect(futures?.contracts[0]?.image?.src).toBe(
+      "https://polymarket-upload.s3.us-east-2.amazonaws.com/us-logos/NFL/Bills.png",
+    );
+
+    const game = parsePolymarketEvent({
+      id: 244814,
+      title: "Brisbane Bullets vs. Tasmania JackJumpers",
+      teams: [{ logo: "https://x.test/bri.png" }, { logo: "https://x.test/tas.png" }],
+      markets: [
+        {
+          slug: "bri-tas",
+          active: true,
+          bestBidQuote: { value: "0.5500" },
+          marketSides: [
+            { long: true, description: "Brisbane Bullets", team: { logo: "https://x.test/bri.png" } },
+            { long: false, description: "Tasmania JackJumpers", team: { logo: "https://x.test/tas.png" } },
+          ],
+        },
+      ],
+    });
+    expect(game?.images.map((image) => image.src)).toEqual(["https://x.test/bri.png", "https://x.test/tas.png"]);
+    // The YES side's team stands for the outcome.
+    expect(game?.contracts[0]?.label).toBe("Brisbane Bullets");
+    expect(game?.contracts[0]?.image?.src).toBe("https://x.test/bri.png");
+
+    const bare = parsePolymarketEvent({ id: 1, title: "GTA VI by June?", markets: [{ slug: "gta", active: true }] });
+    expect(bare?.images).toEqual([]);
+    expect(bare?.contracts[0]?.image).toBeNull();
   });
 });
 

@@ -15,6 +15,7 @@ import {
   type MouseEvent,
   type ReactNode,
 } from "react";
+import { anyPictured, EventImage, OutcomeImage } from "@/components/market-image";
 import { useOdds } from "@/components/odds";
 import { VenueBadge } from "@/components/venue-badge";
 import { useEventWatch, WatchMenu } from "@/components/watch-menu";
@@ -364,6 +365,8 @@ function Table({ events, watch }: { events: ListedEvent[]; watch: BoardWatch | n
 function Row({ event, watch }: { event: ListedEvent; watch: BoardWatch | null }) {
   const odds = useOdds();
   const more = event.contracts.length - 1;
+  // On a one-outcome event the event's own picture already stands for it.
+  const lead = more > 0 ? event.contracts.find((contract) => contract.id === event.leadId) : undefined;
   return (
     <tr className="group hover:bg-canvas/60">
       {watch && (
@@ -372,20 +375,26 @@ function Row({ event, watch }: { event: ListedEvent; watch: BoardWatch | null })
         </td>
       )}
       <td className="relative px-3 py-3 align-middle">
-        <Link
-          href={event.href}
-          prefetch={false}
-          className={`block truncate font-medium text-ink after:absolute after:inset-0 group-hover:underline group-hover:underline-offset-4 ${focusRing}`}
-        >
-          {event.title}
-        </Link>
-        <p className="mt-1 flex min-w-0 items-center gap-2 text-xs text-muted">
-          <VenueBadge platform={event.platform} short />
-          <span className="truncate">
-            {event.subtitle}
-            {more > 0 && <span className="text-muted/80"> · +{more} more</span>}
-          </span>
-        </p>
+        <div className="flex items-center gap-3">
+          <EventImage event={event} className="size-10 rounded-lg" />
+          <div className="min-w-0">
+            <Link
+              href={event.href}
+              prefetch={false}
+              className={`block truncate font-medium text-ink after:absolute after:inset-0 group-hover:underline group-hover:underline-offset-4 ${focusRing}`}
+            >
+              {event.title}
+            </Link>
+            <p className="mt-1 flex min-w-0 items-center gap-2 text-xs text-muted">
+              <VenueBadge platform={event.platform} short />
+              {lead?.image && <OutcomeImage picture={lead.image} label={lead.label} className="size-4 rounded-sm" />}
+              <span className="truncate">
+                {event.subtitle}
+                {more > 0 && <span className="text-muted/80"> · +{more} more</span>}
+              </span>
+            </p>
+          </div>
+        </div>
       </td>
       <td className="num hidden px-3 py-3 text-right align-middle text-bid md:table-cell">{odds(event.yesBid)}</td>
       <td className="num hidden px-3 py-3 text-right align-middle text-ask md:table-cell">{odds(event.yesAsk)}</td>
@@ -438,6 +447,7 @@ function Card({ event, watch }: { event: ListedEvent; watch: BoardWatch | null }
   const binary = event.contracts.length === 1;
   const shown = event.contracts.filter((contract) => contract.open).slice(0, 3);
   const hidden = event.contracts.length - shown.length;
+  const pictured = anyPictured(shown);
   const noAsk = event.yesBid != null ? 1 - event.yesBid : null;
 
   return (
@@ -453,15 +463,18 @@ function Card({ event, watch }: { event: ListedEvent; watch: BoardWatch | null }
         )}
       </div>
 
-      <h2 className="mt-2.5 line-clamp-2 min-h-10 leading-5 font-medium text-ink">
-        <Link
-          href={event.href}
-          prefetch={false}
-          className={`after:absolute after:inset-0 after:rounded-lg group-hover:underline group-hover:underline-offset-4 ${focusRing}`}
-        >
-          {event.title}
-        </Link>
-      </h2>
+      <div className="mt-3 flex items-start gap-3">
+        <EventImage event={event} className="size-10 rounded-lg" />
+        <h2 className="line-clamp-2 min-h-10 min-w-0 flex-1 leading-5 font-medium text-ink">
+          <Link
+            href={event.href}
+            prefetch={false}
+            className={`after:absolute after:inset-0 after:rounded-lg group-hover:underline group-hover:underline-offset-4 ${focusRing}`}
+          >
+            {event.title}
+          </Link>
+        </h2>
+      </div>
 
       {binary ? (
         <div className="mt-4">
@@ -494,28 +507,35 @@ function Card({ event, watch }: { event: ListedEvent; watch: BoardWatch | null }
           {shown.map((contract) => {
             const chance = chanceOf(contract);
             return (
-              <li key={contract.id}>
-                {/* The whole row opens the market on this outcome, ready to buy Yes.
-                    It sits above the card's own link overlay. */}
+              // Both halves open the market on this outcome, ready to buy Yes.
+              // The row sits above the card's own link overlay.
+              <li key={contract.id} className="group/outcome relative z-10 flex items-center gap-2">
+                {/* The price button is the row's one tab stop. */}
+                <Link
+                  href={tradeHref(event.href, contract.id, "yes")}
+                  prefetch={false}
+                  tabIndex={-1}
+                  className="relative flex min-w-0 flex-1 items-center overflow-hidden rounded px-2 py-1.5"
+                >
+                  <span
+                    aria-hidden
+                    className="absolute inset-y-0 left-0 bg-accent/10"
+                    style={{ width: `${Math.round((chance ?? 0) * 100)}%` }}
+                  />
+                  {pictured && (
+                    <OutcomeImage picture={contract.image} label={contract.label} className="mr-2 size-5 rounded" />
+                  )}
+                  <span className="relative truncate text-ink group-hover/outcome:underline group-hover/outcome:underline-offset-4">
+                    {contract.label}
+                  </span>
+                </Link>
                 <Link
                   href={tradeHref(event.href, contract.id, "yes")}
                   prefetch={false}
                   aria-label={`Trade ${contract.label}, ${odds(chance)}`}
-                  className={`group/outcome relative z-10 flex items-center gap-2 rounded ${focusRing}`}
+                  className={`pressable num flex h-8 w-16 shrink-0 items-center justify-center rounded-md border border-bid/40 text-sm font-medium text-bid group-hover/outcome:border-transparent group-hover/outcome:bg-bid-fill group-hover/outcome:text-white ${focusRing}`}
                 >
-                  <span className="relative flex min-w-0 flex-1 items-center overflow-hidden rounded px-2 py-1.5">
-                    <span
-                      aria-hidden
-                      className="absolute inset-y-0 left-0 bg-accent/10"
-                      style={{ width: `${Math.round((chance ?? 0) * 100)}%` }}
-                    />
-                    <span className="relative truncate text-ink group-hover/outcome:underline group-hover/outcome:underline-offset-4">
-                      {contract.label}
-                    </span>
-                  </span>
-                  <span className="num flex h-8 w-16 shrink-0 items-center justify-center rounded-md border border-bid/40 text-sm font-medium text-bid transition-colors group-hover/outcome:border-transparent group-hover/outcome:bg-bid-fill group-hover/outcome:text-white">
-                    {odds(chance)}
-                  </span>
+                  {odds(chance)}
                 </Link>
               </li>
             );

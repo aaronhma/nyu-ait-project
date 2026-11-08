@@ -3,6 +3,7 @@
 import { Check, ChevronDown, Share } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { anyPictured, EventImage, OutcomeImage } from "@/components/market-image";
 import { useOdds } from "@/components/odds";
 import { OrderBook, type BookPick } from "@/components/order-book";
 import { OrderTicket, sideFill, type TicketPreset } from "@/components/order-ticket";
@@ -70,6 +71,7 @@ export function EventDetail({
 
   const selected = event.contracts.find((contract) => contract.id === selectedId) ?? event.contracts[0];
   const multi = event.contracts.length > 1;
+  const pictured = anyPictured(event.contracts);
 
   // The likeliest open outcomes when the page loaded keep their lines (and
   // colors) as prices move. A selected outcome off the chart takes the last slot.
@@ -116,7 +118,7 @@ export function EventDetail({
       <div className="mt-8 grid gap-x-10 gap-y-12 lg:grid-cols-[minmax(0,1fr)_22rem] xl:gap-x-16">
         <div className="min-w-0 space-y-12">
           <section aria-label="Price">
-            <Hero contract={selected} label={multi ? selected.label : null} />
+            <Hero contract={selected} label={multi ? selected.label : null} pictured={pictured} />
             <div className="mt-6">
               <PriceChart
                 platform={event.platform}
@@ -138,6 +140,7 @@ export function EventDetail({
               contracts={openFirst(event.contracts)}
               selectedId={selected.id}
               slotOf={slotOf}
+              pictured={pictured}
               onSelect={setSelectedId}
               onTrade={(contractId, side) => load(contractId, side, null)}
             />
@@ -214,25 +217,30 @@ function Header({
             </>
           )}
         </nav>
-        <h1 className="mt-2 text-3xl font-semibold tracking-tight text-balance sm:text-4xl">{event.title}</h1>
-        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-muted">
-          <VenueBadge platform={event.platform} />
-          <span className={`flex items-center gap-1.5 ${event.open ? "text-bid" : ""}`}>
-            <span aria-hidden className={`size-1.5 rounded-full ${event.open ? "bg-bid" : "bg-muted"}`} />
-            {event.open ? "Open" : "Closed"}
-          </span>
-          {event.closeTime && (
-            <span>
-              Closes <span className="text-ink">{formatWhen(event.closeTime)} ET</span>
-            </span>
-          )}
-          <span className="flex items-center gap-1.5">
-            <span
-              aria-hidden
-              className={`size-1.5 rounded-full ${stale ? "bg-ask" : "bg-bid motion-safe:animate-pulse"}`}
-            />
-            {stale ? "Refresh failed, retrying" : "Live"} <span className="num">{formatClock(at)}</span>
-          </span>
+        <div className="mt-3 flex items-start gap-4 sm:gap-5">
+          <EventImage event={event} className="size-16 rounded-xl sm:size-20" />
+          <div className="min-w-0">
+            <h1 className="text-3xl font-semibold tracking-tight text-balance sm:text-4xl">{event.title}</h1>
+            <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-muted">
+              <VenueBadge platform={event.platform} />
+              <span className={`flex items-center gap-1.5 ${event.open ? "text-bid" : ""}`}>
+                <span aria-hidden className={`size-1.5 rounded-full ${event.open ? "bg-bid" : "bg-muted"}`} />
+                {event.open ? "Open" : "Closed"}
+              </span>
+              {event.closeTime && (
+                <span>
+                  Closes <span className="text-ink">{formatWhen(event.closeTime)} ET</span>
+                </span>
+              )}
+              <span className="flex items-center gap-1.5">
+                <span
+                  aria-hidden
+                  className={`size-1.5 rounded-full ${stale ? "bg-ask" : "bg-bid motion-safe:animate-pulse"}`}
+                />
+                {stale ? "Refresh failed, retrying" : "Live"} <span className="num">{formatClock(at)}</span>
+              </span>
+            </div>
+          </div>
         </div>
       </div>
       <div className="flex items-center gap-2">
@@ -269,11 +277,16 @@ function ShareButton() {
 }
 
 // The selected outcome's chance, big, with its move over the last day.
-function Hero({ contract, label }: { contract: Contract; label: string | null }) {
+function Hero({ contract, label, pictured }: { contract: Contract; label: string | null; pictured: boolean }) {
   const chance = chanceOf(contract);
   return (
     <div>
-      {label && <p className="truncate text-sm font-medium text-muted">{label}</p>}
+      {label && (
+        <p className="flex min-w-0 items-center gap-2 text-sm font-medium text-muted">
+          {pictured && <OutcomeImage picture={contract.image} label={contract.label} className="size-6 rounded-md" />}
+          <span className="truncate">{label}</span>
+        </p>
+      )}
       <p className="mt-1 flex flex-wrap items-baseline gap-x-3">
         <span className="num text-5xl font-medium tracking-tight text-ink">{formatChance(chance)}</span>
         <span className="text-sm text-muted">chance</span>
@@ -327,12 +340,14 @@ function Outcomes({
   contracts,
   selectedId,
   slotOf,
+  pictured,
   onSelect,
   onTrade,
 }: {
   contracts: Contract[];
   selectedId: string;
   slotOf: Map<string, number>;
+  pictured: boolean;
   onSelect: (contractId: string) => void;
   onTrade: (contractId: string, side: Side) => void;
 }) {
@@ -366,29 +381,34 @@ function Outcomes({
                 active ? "bg-paper shadow-[inset_3px_0_0_var(--color-ink)]" : "hover:bg-paper/60"
               } ${contract.open ? "" : "opacity-60"}`}
             >
-              <div className="min-w-0">
-                <button
-                  type="button"
-                  aria-pressed={active}
-                  onClick={(click) => {
-                    click.stopPropagation();
-                    onSelect(contract.id);
-                  }}
-                  className={`flex max-w-full items-center gap-2 rounded-sm text-left font-medium text-ink ${ring}`}
-                >
-                  {slot != null && (
-                    <span
-                      aria-hidden
-                      className="size-2.5 shrink-0 rounded-full"
-                      style={{ background: `var(${SERIES_VARS[slot]})` }}
-                    />
-                  )}
-                  <span className="truncate">{contract.label}</span>
-                </button>
-                <p className="mt-0.5 text-xs text-muted">
-                  <span className="num">{formatVolume(contract.volume)}</span> vol
-                  {!contract.open && " · Closed"}
-                </p>
+              <div className="flex min-w-0 items-center gap-3">
+                {pictured && (
+                  <OutcomeImage picture={contract.image} label={contract.label} className="size-10 rounded-lg" />
+                )}
+                <div className="min-w-0">
+                  <button
+                    type="button"
+                    aria-pressed={active}
+                    onClick={(click) => {
+                      click.stopPropagation();
+                      onSelect(contract.id);
+                    }}
+                    className={`flex max-w-full items-center gap-2 rounded-sm text-left font-medium text-ink ${ring}`}
+                  >
+                    {slot != null && (
+                      <span
+                        aria-hidden
+                        className="size-2.5 shrink-0 rounded-full"
+                        style={{ background: `var(${SERIES_VARS[slot]})` }}
+                      />
+                    )}
+                    <span className="truncate">{contract.label}</span>
+                  </button>
+                  <p className="mt-0.5 text-xs text-muted">
+                    <span className="num">{formatVolume(contract.volume)}</span> vol
+                    {!contract.open && " · Closed"}
+                  </p>
+                </div>
               </div>
               <div className="text-right">
                 <p className="num text-2xl leading-7 font-medium text-ink">{formatChance(chanceOf(contract))}</p>

@@ -12,6 +12,7 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 
 type MenuState = {
   close: () => void;
@@ -28,9 +29,11 @@ const itemClass =
 const iconClass = "size-4 shrink-0 text-muted";
 
 // `floating` pins the menu to the window instead of the trigger's box, so a
-// scrolling container (like a wide table) can't clip it. It opens below the
-// trigger, or above when there is no room below, follows the trigger as the
-// page scrolls, and closes once the trigger scrolls out of view.
+// scrolling container (like a wide table) can't clip it. It renders at the end
+// of <body>, so nothing layered over the trigger (like the outcome rows on a
+// market card) can cover it either. It opens below the trigger, or above when
+// there is no room below, follows the trigger as the page scrolls, and closes
+// once the trigger scrolls out of view.
 export function Menu({
   label,
   trigger,
@@ -62,7 +65,9 @@ export function Menu({
     menuRef.current?.querySelector<HTMLElement>("[role^='menuitem']")?.focus({ preventScroll: true });
 
     function onPointerDown(event: PointerEvent) {
-      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
+      const target = event.target as Node;
+      // A floating menu is not inside the root, so check it too.
+      if (!rootRef.current?.contains(target) && !menuRef.current?.contains(target)) setOpen(false);
     }
 
     function onKeyDown(event: KeyboardEvent) {
@@ -115,6 +120,30 @@ export function Menu({
     };
   }, [open, floating]);
 
+  const panel = (
+    <div
+      ref={menuRef}
+      id={menuId}
+      role="menu"
+      aria-label={label}
+      className={`absolute right-0 mt-2 w-52 ${floating ? "z-50" : "z-20"} ${panelClass}`}
+      style={floating ? (placement ?? { position: "fixed", top: 0, right: 0, opacity: 0 }) : undefined}
+      onKeyDown={(event) => {
+        // Tab leaves the menu. A floating one sits at the end of the page,
+        // where Tab would lose focus, so it closes and focus goes back to the
+        // button that opened it.
+        if (event.key === "Tab" && floating) {
+          event.preventDefault();
+          setOpen(false);
+          return;
+        }
+        moveFocus(event);
+      }}
+    >
+      {children}
+    </div>
+  );
+
   return (
     <MenuContext value={{ close: () => setOpen(false), submenu, setSubmenu }}>
       <div ref={rootRef} className="relative">
@@ -133,20 +162,9 @@ export function Menu({
         >
           {trigger}
         </button>
-        {open && (
-          <div
-            ref={menuRef}
-            id={menuId}
-            role="menu"
-            aria-label={label}
-            className={`absolute right-0 z-20 mt-2 w-52 ${panelClass}`}
-            style={floating ? (placement ?? { position: "fixed", top: 0, right: 0, opacity: 0 }) : undefined}
-            onKeyDown={moveFocus}
-          >
-            {children}
-          </div>
-        )}
+        {open && !floating && panel}
       </div>
+      {open && floating && createPortal(panel, document.body)}
     </MenuContext>
   );
 }

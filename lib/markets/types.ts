@@ -49,6 +49,10 @@ export type BoardQuery = {
 // Limit prices from `start` to `end` must be whole steps of `step` dollars.
 export type Tick = { start: number; end: number; step: number };
 
+// A picture the venue publishes. `dark`, where the venue makes one, is the
+// version drawn for dark backgrounds.
+export type Picture = { src: string; dark: string | null };
+
 export type Contract = {
   id: string;
   label: string;
@@ -66,6 +70,8 @@ export type Contract = {
   ticks: Tick[];
   // How the venue says this contract settles.
   rules: string | null;
+  // The YES outcome's picture: a candidate, a team, a flag.
+  image: Picture | null;
 };
 
 export type ListedEvent = {
@@ -88,6 +94,9 @@ export type ListedEvent = {
   settleTime: string | null;
   open: boolean;
   href: string;
+  // The event's artwork. A head-to-head game without any has both sides'
+  // logos instead. Empty when the venue has none.
+  images: Picture[];
   contracts: Contract[];
 };
 

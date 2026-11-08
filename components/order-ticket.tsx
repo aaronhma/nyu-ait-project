@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { placeOrder } from "@/app/trading/actions";
+import { anyPictured, OutcomeImage } from "@/components/market-image";
 import { useOddsFormat } from "@/components/odds";
 import { formatChance, formatCount, formatMoney, formatOdds, limitUnit } from "@/lib/markets/format";
 import { chanceOf } from "@/lib/markets/model";
@@ -239,35 +240,40 @@ export function OrderTicket({
           if (!problem) startReview();
         }}
       >
-        <div>
-          {tradable.length > 1 ? (
-            <label className="relative block">
-              <span className="sr-only">Outcome</span>
-              <select
-                value={contract.id}
-                onChange={(change) => onContractChange(change.target.value)}
-                className={`w-full cursor-pointer appearance-none truncate rounded-md bg-transparent py-1 pr-7 text-base font-semibold text-ink hover:bg-canvas ${ring}`}
-              >
-                {tradable.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.label}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown aria-hidden className="pointer-events-none absolute top-1/2 right-1 size-4 -translate-y-1/2 text-muted" />
-            </label>
-          ) : (
-            <p className="truncate py-1 text-base font-semibold">{contract.label}</p>
+        <div className="flex items-center gap-3">
+          {anyPictured(event.contracts) && (
+            <OutcomeImage picture={contract.image} label={contract.label} className="size-11 rounded-lg" />
           )}
-          <p className="text-xs text-muted">
-            <span className="num text-ink">{formatChance(chance)}</span> chance
-            {trading && (
-              <>
-                {" · "}
-                <span className="num text-ink">{formatMoney(trading.account.available)}</span> paper cash
-              </>
+          <div className="min-w-0 flex-1">
+            {tradable.length > 1 ? (
+              <label className="relative block">
+                <span className="sr-only">Outcome</span>
+                <select
+                  value={contract.id}
+                  onChange={(change) => onContractChange(change.target.value)}
+                  className={`w-full cursor-pointer appearance-none truncate rounded-md bg-transparent py-1 pr-7 text-base font-semibold text-ink hover:bg-canvas ${ring}`}
+                >
+                  {tradable.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.label}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown aria-hidden className="pointer-events-none absolute top-1/2 right-1 size-4 -translate-y-1/2 text-muted" />
+              </label>
+            ) : (
+              <p className="truncate py-1 text-base font-semibold">{contract.label}</p>
             )}
-          </p>
+            <p className="text-xs text-muted">
+              <span className="num text-ink">{formatChance(chance)}</span> chance
+              {trading && (
+                <>
+                  {" · "}
+                  <span className="num text-ink">{formatMoney(trading.account.available)}</span> paper cash
+                </>
+              )}
+            </p>
+          </div>
         </div>
 
         <div className="flex items-end justify-between gap-3 border-b border-line">

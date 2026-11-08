@@ -1,18 +1,20 @@
 import "server-only";
 
-import { formatCents, formatCount, formatOdds, type OddsFormat } from "@/lib/markets/format";
-import { chanceOf } from "@/lib/markets/model";
+import { formatAgo, formatCents, formatCount, formatOdds, type OddsFormat } from "@/lib/markets/format";
+import { loadEventPictures } from "@/lib/markets/load";
+import { categoryKey, chanceOf, type EventPictures } from "@/lib/markets/model";
 import { marketPath } from "@/lib/markets/query";
-import type { Platform } from "@/lib/markets/types";
+import type { ListedEvent, Picture, Platform } from "@/lib/markets/types";
 import { createClient } from "@/lib/supabase/server";
+import { replay, type LedgerEntry } from "./ledger";
 import { liveContracts, PLATFORM_OF, VENUE_OF, type MarketRef } from "./paper";
 import { round4, type Action, type Side } from "./pricing";
 
 // Everything here reads with the signed-in user's session, so row level
 // security limits each query to the user's own accounts.
 
-type Market = MarketRef & { title: string; outcome: string | null };
-const MARKET = "market:markets(id, venue, ticker, event_ticker, title, outcome)";
+type Market = MarketRef & { title: string; outcome: string | null; category: string | null };
+const MARKET = "market:markets(id, venue, ticker, event_ticker, title, outcome, category)";
 
 type OrderStatus = "pending" | "resting" | "partially_filled" | "filled" | "canceled" | "rejected" | "expired";
 type StoredOrder = {
@@ -24,20 +26,47 @@ type StoredOrder = {
   quantity: number;
   filled_quantity: number;
   average_fill_price: number | null;
+  fees: number;
   time_in_force: string;
   status: OrderStatus;
   thesis: string | null;
   reject_reason: string | null;
   created_at: string;
+  updated_at: string;
+  fills: { executed_at: string }[];
   market: Market;
 };
-const ORDER = `id, account_id, action, side, price, quantity, filled_quantity, average_fill_price,
-  time_in_force, status, thesis, reject_reason, created_at, ${MARKET}`;
+type StoredSettlement = {
+  id: string;
+  account_id: string;
+  side: Side;
+  quantity: number;
+  price: number;
+  settled_at: string;
+  market: Market;
+};
+const ORDER = `id, account_id, action, side, price, quantity, filled_quantity, average_fill_price, fees,
+  time_in_force, status, thesis, reject_reason, created_at, updated_at, fills:order_fills(executed_at), ${MARKET}`;
 const OPEN: OrderStatus[] = ["pending", "resting", "partially_filled"];
+// Profits come from replaying every trade, so this many are read. The feed
+// shows the latest of them.
+const HISTORY = 1000;
+const FEED = 200;
 
 export type PortfolioAccount = { id: string; label: string };
 
-type Listing = { platform: Platform; market: string; href: string };
+// A market as a row shows it.
+export type Listing = {
+  platform: Platform;
+  title: string;
+  // Null where it would only repeat the title.
+  outcome: string | null;
+  // The event page, with this outcome selected.
+  href: string;
+  // The outcome's picture, else the event's artwork. Empty shows the category's icon.
+  images: Picture[];
+  categoryKey: ListedEvent["categoryKey"];
+};
 
 export type PositionRow = Listing & {
   key: string;
@@ -48,6 +77,7 @@ export type PositionRow = Listing & {
   quantity: number;
   average: number;
   mark: number | null;
+  cost: number;
   value: number;
   pnl: number | null;
 };
@@ -55,37 +85,72 @@ export type PositionRow = Listing & {
 export type OpenOrderRow = Listing & {
   id: string;
   account: string;
+  side: Side;
   order: string;
   filled: string;
   timeInForce: string;
   placedAt: string;
+  placedAgo: string;
 };
 
-export type JournalRow = Listing & {
+export type ActivityKind = "bought" | "sold" | "won" | "lost" | "paid" | "open" | "unfilled";
+
+export type ActivityRow = Listing & {
   id: string;
+  kind: ActivityKind;
+  // "Bought", "Won", "Canceled", …
+  verb: string;
+  side: Side;
+  // "10 YES at 56¢", "10 NO · resolved YES"
+  detail: string;
+  // Dollars: paid for a buy, received for a sale or payout, lost on a loss.
+  // Null for orders that never filled.
+  amount: number | null;
+  // What a sale or payout made after fees. Null for buys, unfilled orders, and
+  // positions whose opening trades are missing.
+  profit: number | null;
+  account: string;
   at: string;
-  order: string;
-  status: string;
-  group: "filled" | "open" | "canceled" | "settled";
+  ago: string;
   note: string | null;
   // Settlements have no thesis to edit.
   thesis: string | null;
   editable: boolean;
 };
 
+// Closing trades (sales and payouts) that made or lost money, and how much
+// was traded to get there.
+export type TrackRecord = {
+  wins: number;
+  losses: number;
+  best: { profit: number; market: string } | null;
+  worst: { profit: number; market: string } | null;
+  trades: number;
+  volume: number;
+  fees: number;
+};
+
 export type Portfolio = {
   accounts: PortfolioAccount[];
   accountId: string | null;
   summary: { cash: number; positionsValue: number; unrealized: number; realized: number };
+  record: TrackRecord;
   positions: PositionRow[];
   openOrders: OpenOrderRow[];
-  journal: JournalRow[];
+  activity: ActivityRow[];
 };
 
+type Draft<T> = Omit<T, keyof Listing> & { market: Market };
+
 // `requested` is an account id from the URL; anything else shows all accounts.
-export async function loadPortfolio(requested: string | undefined, odds: OddsFormat): Promise<Portfolio> {
+// Pages that only count rows skip the pictures.
+export async function loadPortfolio(
+  requested: string | undefined,
+  odds: OddsFormat,
+  { pictures = true }: { pictures?: boolean } = {},
+): Promise<Portfolio> {
   const supabase = await createClient();
-  const [accounts, positions, open, history, settlements] = await Promise.all([
+  const [accounts, positions, orders, settlements] = await Promise.all([
     supabase
       .from("accounts")
       .select("id, kind, label, cash, starting_cash")
@@ -104,24 +169,15 @@ export async function loadPortfolio(requested: string | undefined, odds: OddsFor
     supabase
       .from("orders")
       .select(ORDER)
-      .in("status", OPEN)
       .order("created_at", { ascending: false })
-      .overrideTypes<StoredOrder[], { merge: false }>(),
-    supabase
-      .from("orders")
-      .select(ORDER)
-      .order("created_at", { ascending: false })
-      .limit(200)
+      .limit(HISTORY)
       .overrideTypes<StoredOrder[], { merge: false }>(),
     supabase
       .from("paper_settlements")
       .select(`id, account_id, side, quantity, price, settled_at, ${MARKET}`)
       .order("settled_at", { ascending: false })
-      .limit(200)
-      .overrideTypes<
-        { id: string; account_id: string; side: Side; quantity: number; price: number; settled_at: string; market: Market }[],
-        { merge: false }
-      >(),
+      .limit(HISTORY)
+      .overrideTypes<StoredSettlement[], { merge: false }>(),
   ]);
 
   const allAccounts = accounts.data ?? [];
@@ -130,14 +186,43 @@ export async function loadPortfolio(requested: string | undefined, odds: OddsFor
     (rows ?? []).filter((row) => accountId == null || row.account_id === accountId);
   const label = new Map(allAccounts.map((account) => [account.id, account.label]));
   const held = inScope(positions.data);
-  const contracts = await liveContracts(held.map((position) => position.market));
+  const scopedOrders = inScope(orders.data);
+  const scopedSettlements = inScope(settlements.data);
+  const now = Date.now();
 
-  const positionRows = held.map((position): PositionRow => {
+  const filled = scopedOrders.filter((order) => order.average_fill_price != null && order.filled_quantity > 0);
+  const realized = replay([
+    ...filled.map(
+      (order): LedgerEntry => ({
+        kind: "trade",
+        key: order.id,
+        at: filledAt(order),
+        position: `${order.account_id}:${order.market.id}:${order.side}`,
+        action: order.action,
+        quantity: order.filled_quantity,
+        price: order.average_fill_price!,
+        fee: order.fees,
+      }),
+    ),
+    ...scopedSettlements.map(
+      (settlement): LedgerEntry => ({
+        kind: "payout",
+        key: settlement.id,
+        at: settlement.settled_at,
+        position: `${settlement.account_id}:${settlement.market.id}:${settlement.side}`,
+        quantity: settlement.quantity,
+        price: settlement.price,
+      }),
+    ),
+  ]);
+
+  const contracts = await liveContracts(held.map((position) => position.market));
+  const positionDrafts = held.map((position): Draft<PositionRow> => {
     const contract = contracts.get(position.market.id)?.contract;
     const yes = contract ? chanceOf(contract) : null;
     const mark = yes == null ? null : position.side === "yes" ? yes : round4(1 - yes);
     return {
-      ...listing(position.market),
+      market: position.market,
       key: `${position.account_id}:${position.market.id}:${position.side}`,
       account: label.get(position.account_id) ?? "",
       accountId: position.account_id,
@@ -146,15 +231,39 @@ export async function loadPortfolio(requested: string | undefined, odds: OddsFor
       quantity: position.quantity,
       average: position.average_price,
       mark,
+      cost: position.quantity * position.average_price,
       value: position.quantity * (mark ?? position.average_price),
       pnl: mark == null ? null : position.quantity * (mark - position.average_price),
     };
   });
 
+  const orderDrafts = scopedOrders
+    .filter((order) => OPEN.includes(order.status))
+    .map(
+      (order): Draft<OpenOrderRow> => ({
+        market: order.market,
+        id: order.id,
+        account: label.get(order.account_id) ?? "",
+        side: order.side,
+        order: describeOrder(order, odds),
+        filled: `${formatCount(order.filled_quantity)} / ${formatCount(order.quantity)}`,
+        timeInForce: order.time_in_force.toUpperCase(),
+        placedAt: order.created_at,
+        placedAgo: formatAgo(order.created_at, now),
+      }),
+    );
+
+  const activityDrafts = [
+    ...scopedOrders.map((order) => orderActivity(order, realized.get(order.id)?.profit ?? null, odds)),
+    ...scopedSettlements.map((settlement) => settlementActivity(settlement, realized.get(settlement.id) ?? null)),
+  ]
+    .map((draft) => ({ ...draft, account: label.get(draft.account) ?? "", ago: formatAgo(draft.at, now) }))
+    .sort((left, right) => Date.parse(right.at) - Date.parse(left.at));
+
   const scopedAccounts = allAccounts.filter((account) => accountId == null || account.id === accountId);
   // A paper account only changes through trades and payouts, so whatever it
   // has gained beyond the cost of what it still holds is realized.
-  const realized = scopedAccounts
+  const realizedTotal = scopedAccounts
     .filter((account) => account.kind === "paper" && account.starting_cash != null)
     .reduce((total, account) => {
       const cost = (positions.data ?? [])
@@ -163,6 +272,14 @@ export async function loadPortfolio(requested: string | undefined, odds: OddsFor
       return total + account.cash + cost - account.starting_cash!;
     }, 0);
 
+  const feed = activityDrafts.slice(0, FEED);
+  const imagesOf = pictures
+    ? await picturesFor([...positionDrafts, ...orderDrafts, ...feed].map((draft) => draft.market))
+    : () => [];
+  const withListing = <T,>({ market, ...rest }: Draft<T>) =>
+    ({ ...rest, ...listing(market, imagesOf(market)) }) as unknown as T;
+  const positionRows = positionDrafts.map((draft) => withListing<PositionRow>(draft));
+
   return {
     accounts: allAccounts.map(({ id, label }) => ({ id, label })),
     accountId,
@@ -170,46 +287,123 @@ export async function loadPortfolio(requested: string | undefined, odds: OddsFor
       cash: scopedAccounts.reduce((total, account) => total + account.cash, 0),
       positionsValue: positionRows.reduce((total, row) => total + row.value, 0),
       unrealized: positionRows.reduce((total, row) => total + (row.pnl ?? 0), 0),
-      realized,
+      realized: realizedTotal,
     },
+    record: trackRecord(activityDrafts, filled),
     positions: positionRows,
-    openOrders: inScope(open.data).map((order) => ({
-      ...listing(order.market),
-      id: order.id,
-      account: label.get(order.account_id) ?? "",
-      order: describeOrder(order, odds),
-      filled: `${formatCount(order.filled_quantity)} / ${formatCount(order.quantity)}`,
-      timeInForce: order.time_in_force.toUpperCase(),
-      placedAt: order.created_at,
-    })),
-    journal: [
-      ...inScope(history.data).map(
-        (order): JournalRow => ({
-          ...listing(order.market),
-          id: order.id,
-          at: order.created_at,
-          order: describeOrder(order, odds),
-          status: STATUS[order.status],
-          group: GROUP[order.status],
-          note: order.reject_reason,
-          thesis: order.thesis,
-          editable: true,
-        }),
-      ),
-      ...inScope(settlements.data).map(
-        (settlement): JournalRow => ({
-          ...listing(settlement.market),
-          id: settlement.id,
-          at: settlement.settled_at,
-          order: `${formatCount(settlement.quantity)} ${settlement.side.toUpperCase()} paid ${formatCents(settlement.price)} each`,
-          status: "Settled",
-          group: "settled",
-          note: null,
-          thesis: null,
-          editable: false,
-        }),
-      ),
-    ].sort((left, right) => right.at.localeCompare(left.at)),
+    openOrders: orderDrafts.map((draft) => withListing<OpenOrderRow>(draft)),
+    activity: feed.map((draft) => withListing<ActivityRow>(draft)),
+  };
+}
+
+// When the order filled. Resting orders fill after they are placed.
+function filledAt(order: StoredOrder) {
+  return order.fills[0]?.executed_at ?? order.updated_at;
+}
+
+// `account` holds the account id until the caller swaps in its label.
+function orderActivity(order: StoredOrder, profit: number | null, odds: OddsFormat): Draft<ActivityRow> {
+  const shared = {
+    market: order.market,
+    id: order.id,
+    side: order.side,
+    account: order.account_id,
+    note: order.reject_reason,
+    thesis: order.thesis,
+    editable: true,
+    ago: "",
+  };
+  const price = order.average_fill_price;
+  if (price != null && order.filled_quantity > 0) {
+    const gross = order.filled_quantity * price;
+    const buy = order.action === "buy";
+    return {
+      ...shared,
+      kind: buy ? "bought" : "sold",
+      verb: buy ? "Bought" : "Sold",
+      detail: `${formatCount(order.filled_quantity)} ${order.side.toUpperCase()} at ${formatOdds(price, odds)}`,
+      amount: buy ? gross + order.fees : gross - order.fees,
+      profit: buy ? null : profit,
+      at: filledAt(order),
+    };
+  }
+  const open = OPEN.includes(order.status);
+  return {
+    ...shared,
+    kind: open ? "open" : "unfilled",
+    verb: open ? "Resting" : STATUS[order.status],
+    detail: describeOrder(order, odds),
+    amount: null,
+    profit: null,
+    at: order.created_at,
+  };
+}
+
+// A payout of 1 per contract is a win, 0 a loss. Anything between is a
+// partial payout, which may or may not beat what the contracts cost.
+function settlementActivity(
+  settlement: StoredSettlement,
+  realized: { cost: number | null; profit: number | null } | null,
+): Draft<ActivityRow> {
+  const side = settlement.side.toUpperCase();
+  const other = settlement.side === "yes" ? "NO" : "YES";
+  const won = settlement.price >= 1;
+  const lost = settlement.price <= 0;
+  const payout = settlement.quantity * settlement.price;
+  return {
+    market: settlement.market,
+    id: settlement.id,
+    kind: won ? "won" : lost ? "lost" : "paid",
+    verb: won ? "Won" : lost ? "Lost" : "Paid out",
+    side: settlement.side,
+    detail: `${formatCount(settlement.quantity)} ${side} · ${
+      won ? `resolved ${side}` : lost ? `resolved ${other}` : `paid ${formatCents(settlement.price)} each`
+    }`,
+    amount: lost ? (realized?.cost ?? null) : payout,
+    profit: realized?.profit ?? null,
+    account: settlement.account_id,
+    at: settlement.settled_at,
+    ago: "",
+    note: null,
+    thesis: null,
+    editable: false,
+  };
+}
+
+function trackRecord(activity: Draft<ActivityRow>[], filled: StoredOrder[]): TrackRecord {
+  const closes = activity.filter((row) => row.profit != null && Math.abs(row.profit) >= 0.005);
+  const name = (row: Draft<ActivityRow>) => {
+    const { title, outcome } = listing(row.market, []);
+    return outcome ? `${title} · ${outcome}` : title;
+  };
+  const best = closes.reduce<Draft<ActivityRow> | null>((top, row) => (row.profit! > (top?.profit ?? 0) ? row : top), null);
+  const worst = closes.reduce<Draft<ActivityRow> | null>((low, row) => (row.profit! < (low?.profit ?? 0) ? row : low), null);
+  return {
+    wins: closes.filter((row) => row.profit! > 0).length,
+    losses: closes.filter((row) => row.profit! < 0).length,
+    best: best && { profit: best.profit!, market: name(best) },
+    worst: worst && { profit: worst.profit!, market: name(worst) },
+    trades: filled.length,
+    volume: filled.reduce((total, order) => total + order.filled_quantity * order.average_fill_price!, 0),
+    fees: filled.reduce((total, order) => total + order.fees, 0),
+  };
+}
+
+// One request per event, not per row. A market whose event did not answer
+// shows its category's icon.
+async function picturesFor(markets: Market[]) {
+  const events = new Map<string, Promise<EventPictures | null>>();
+  for (const market of markets) {
+    const key = `${market.venue}:${market.event_ticker}`;
+    if (!events.has(key)) {
+      events.set(key, loadEventPictures(PLATFORM_OF[market.venue], market.event_ticker).catch(() => null));
+    }
+  }
+  const found = new Map(await Promise.all([...events].map(async ([key, task]) => [key, await task] as const)));
+  return (market: Market): Picture[] => {
+    const pictures = found.get(`${market.venue}:${market.event_ticker}`);
+    const outcome = pictures?.outcomes[market.ticker];
+    return outcome ? [outcome] : (pictures?.images ?? []);
   };
 }
 
@@ -266,10 +460,16 @@ export async function loadTradingContext(platform: Platform, eventId: string): P
   };
 }
 
-function listing(market: Market): Listing {
+function listing(market: Market, images: Picture[]): Listing {
   const platform = PLATFORM_OF[market.venue];
-  const outcome = market.outcome && market.outcome !== market.title ? ` — ${market.outcome}` : "";
-  return { platform, market: market.title + outcome, href: marketPath(platform, market.event_ticker) };
+  return {
+    platform,
+    title: market.title,
+    outcome: market.outcome && market.outcome !== market.title ? market.outcome : null,
+    href: `${marketPath(platform, market.event_ticker)}?${new URLSearchParams({ outcome: market.ticker })}`,
+    images,
+    categoryKey: categoryKey(market.category),
+  };
 }
 
 // "Buy 10 YES @ 56¢" once filled, "Buy 10 YES @ 56¢ limit" while it rests.
@@ -288,16 +488,6 @@ const STATUS: Record<OrderStatus, string> = {
   canceled: "Canceled",
   rejected: "Rejected",
   expired: "Expired",
-};
-
-const GROUP: Record<OrderStatus, JournalRow["group"]> = {
-  pending: "open",
-  resting: "open",
-  partially_filled: "filled",
-  filled: "filled",
-  canceled: "canceled",
-  rejected: "canceled",
-  expired: "canceled",
 };
 
 // The paper account as the accounts page shows it: where its money is, how it
@@ -331,7 +521,7 @@ export async function loadPaperAccount(odds: OddsFormat): Promise<PaperAccount |
   const count = (table: "orders" | "paper_settlements") =>
     supabase.from(table).select("id", { count: "exact", head: true }).eq("account_id", account.id);
   const [portfolio, orders, filled, notes, settlements] = await Promise.all([
-    loadPortfolio(account.id, odds),
+    loadPortfolio(account.id, odds, { pictures: false }),
     count("orders"),
     count("orders").eq("status", "filled"),
     count("orders").not("thesis", "is", null),

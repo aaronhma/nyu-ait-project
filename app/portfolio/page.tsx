@@ -3,14 +3,14 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import type { ReactNode } from "react";
 import { Chip } from "@/components/chip";
-import { AutoRefresh, CancelOrder, ClosePosition, Journal } from "@/components/portfolio";
+import { Activity, AutoRefresh, CancelOrder, ClosePosition, MarketLabel, SidePill } from "@/components/portfolio";
 import { VenueBadge } from "@/components/venue-badge";
 import { getCurrentUser } from "@/lib/auth";
 import { formatCount, formatMoney, formatOdds, formatPnl, formatStamp } from "@/lib/markets/format";
 import { getOddsFormat } from "@/lib/odds";
 import { hasSupabaseSecret } from "@/lib/supabase/env";
 import { syncPaper } from "@/lib/trading/paper";
-import { loadPortfolio } from "@/lib/trading/portfolio";
+import { loadPortfolio, type Listing, type TrackRecord } from "@/lib/trading/portfolio";
 
 export const dynamic = "force-dynamic";
 
@@ -32,8 +32,10 @@ export default async function PortfolioPage({
   const { account } = await searchParams;
   const odds = await getOddsFormat();
   const portfolio = await loadPortfolio(typeof account === "string" ? account : undefined, odds);
-  const { summary, positions, openOrders } = portfolio;
+  const { summary, record, positions, openOrders } = portfolio;
   const tabs = [{ id: null, label: "All accounts" }, ...portfolio.accounts];
+  // Which account a row belongs to only matters when several are shown together.
+  const showAccount = portfolio.accountId == null && portfolio.accounts.length > 1;
 
   return (
     <section className="py-6">
@@ -68,9 +70,11 @@ export default async function PortfolioPage({
           label="Realized P&L"
           value={formatPnl(summary.realized)}
           tone={tone(summary.realized)}
-          note="After fees"
+          hint="After fees"
         />
       </dl>
+
+      <Record record={record} />
 
       <Panel title="Positions" count={`${positions.length} open`}>
         {positions.length === 0 ? (
@@ -83,28 +87,31 @@ export default async function PortfolioPage({
           </p>
         ) : (
           <Table
-            minWidth="min-w-[860px]"
-            headings={["Venue", "Market", "Account", "Side", "Qty", "Avg", "Mark", "Value", "P&L", ""]}
-            numeric={[4, 5, 6, 7, 8]}
+            minWidth="min-w-[780px]"
+            headings={["Market", "Contracts", "Avg → Now", "Value", "P&L", ""]}
+            numeric={[1, 2, 3, 4]}
           >
             {positions.map((position) => (
-              <tr key={position.key} className="border-b border-line">
+              <tr key={position.key} className="border-b border-line last:border-b-0">
                 <Cell>
-                  <VenueBadge platform={position.platform} />
+                  <MarketLabel row={position}>
+                    <Sub row={position} side={position.side} account={showAccount ? position.account : null} />
+                  </MarketLabel>
                 </Cell>
-                <Cell>
-                  <Link href={position.href} className={link}>
-                    {position.market}
-                  </Link>
-                </Cell>
-                <Cell muted>{position.account}</Cell>
-                <Cell>{position.side.toUpperCase()}</Cell>
                 <Cell numeric>{formatCount(position.quantity)}</Cell>
-                <Cell numeric>{formatOdds(position.average, odds)}</Cell>
-                <Cell numeric>{formatOdds(position.mark, odds)}</Cell>
-                <Cell numeric>{formatMoney(position.value)}</Cell>
+                <Cell numeric>
+                  <span className="text-muted">{formatOdds(position.average, odds)} →</span>{" "}
+                  {formatOdds(position.mark, odds)}
+                </Cell>
+                <Cell numeric>
+                  {formatMoney(position.value)}
+                  <span className="block text-xs text-muted">cost {formatMoney(position.cost)}</span>
+                </Cell>
                 <Cell numeric tone={tone(position.pnl)}>
                   {formatPnl(position.pnl)}
+                  {position.pnl != null && position.cost > 0 && (
+                    <span className="block text-xs">{formatPercent(position.pnl / position.cost)}</span>
+                  )}
                 </Cell>
                 <Cell>
                   <ClosePosition
@@ -127,25 +134,25 @@ export default async function PortfolioPage({
           </p>
         ) : (
           <Table
-            minWidth="min-w-[820px]"
-            headings={["Venue", "Market", "Account", "Order", "Filled", "TIF", "Placed", ""]}
-            numeric={[4]}
+            minWidth="min-w-[760px]"
+            headings={["Market", "Order", "Filled", "TIF", "Placed", ""]}
+            numeric={[2]}
           >
             {openOrders.map((order) => (
-              <tr key={order.id} className="border-b border-line">
+              <tr key={order.id} className="border-b border-line last:border-b-0">
                 <Cell>
-                  <VenueBadge platform={order.platform} />
+                  <MarketLabel row={order}>
+                    <Sub row={order} side={order.side} account={showAccount ? order.account : null} />
+                  </MarketLabel>
                 </Cell>
-                <Cell>
-                  <Link href={order.href} className={link}>
-                    {order.market}
-                  </Link>
-                </Cell>
-                <Cell muted>{order.account}</Cell>
                 <Cell>{order.order}</Cell>
                 <Cell numeric>{order.filled}</Cell>
                 <Cell muted>{order.timeInForce}</Cell>
-                <Cell muted>{formatStamp(order.placedAt)}</Cell>
+                <Cell muted>
+                  <time dateTime={order.placedAt} title={`${formatStamp(order.placedAt)} ET`}>
+                    {order.placedAgo}
+                  </time>
+                </Cell>
                 <Cell>
                   <CancelOrder orderId={order.id} />
                 </Cell>
@@ -155,8 +162,63 @@ export default async function PortfolioPage({
         )}
       </Panel>
 
-      <Journal rows={portfolio.journal} />
+      <Activity rows={portfolio.activity} showAccount={showAccount} />
     </section>
+  );
+}
+
+// The line under a market's title: the side held, the outcome, the venue.
+function Sub({ row, side, account }: { row: Listing; side: "yes" | "no"; account: string | null }) {
+  return (
+    <>
+      <SidePill side={side} />
+      {row.outcome && <span className="truncate">{row.outcome}</span>}
+      <VenueBadge platform={row.platform} short />
+      {account && <span className="truncate">{account}</span>}
+    </>
+  );
+}
+
+// Wins and losses from closing trades: sales, and markets that paid out.
+function Record({ record }: { record: TrackRecord }) {
+  const closed = record.wins + record.losses;
+  return (
+    <dl className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <Stat
+        label="Win rate"
+        hint="Sales and payouts"
+        value={closed > 0 ? `${Math.round((record.wins / closed) * 100)}%` : "—"}
+        sub={
+          closed > 0 ? (
+            <>
+              <span className="text-bid">{record.wins} won</span> · <span className="text-ask">{record.losses} lost</span>
+              <span aria-hidden className="mt-2 flex h-1 overflow-hidden rounded-full bg-ask/70">
+                <span className="bg-bid" style={{ width: `${(record.wins / closed) * 100}%` }} />
+              </span>
+            </>
+          ) : (
+            "No closed trades yet"
+          )
+        }
+      />
+      <Stat
+        label="Biggest win"
+        value={record.best ? formatPnl(record.best.profit) : "—"}
+        tone={record.best ? "text-bid" : ""}
+        sub={record.best?.market ?? "No winning trades yet"}
+      />
+      <Stat
+        label="Biggest loss"
+        value={record.worst ? formatPnl(record.worst.profit) : "—"}
+        tone={record.worst ? "text-ask" : ""}
+        sub={record.worst?.market ?? "No losing trades yet"}
+      />
+      <Stat
+        label="Trades"
+        value={formatCount(record.trades)}
+        sub={`${formatMoney(record.volume)} traded · ${formatMoney(record.fees)} fees`}
+      />
+    </dl>
   );
 }
 
@@ -166,14 +228,38 @@ function tone(value: number | null) {
   return value > 0 ? "text-bid" : "text-ask";
 }
 
-function Stat({ label, value, tone = "", note }: { label: string; value: string; tone?: string; note?: string }) {
+// "+12.5%", "−3%"
+function formatPercent(value: number) {
+  const percent = Math.round(value * 1000) / 10;
+  if (percent === 0) return "0%";
+  return `${percent > 0 ? "+" : "−"}${Math.abs(percent)}%`;
+}
+
+function Stat({
+  label,
+  value,
+  tone = "",
+  hint,
+  sub,
+}: {
+  label: string;
+  value: string;
+  tone?: string;
+  hint?: string;
+  sub?: ReactNode;
+}) {
   return (
-    <div className="rounded-md border border-line bg-paper px-4 py-3">
+    <div className="min-w-0 rounded-md border border-line bg-paper px-4 py-3">
       <dt className="text-xs font-medium tracking-wide text-muted uppercase">
         {label}
-        {note && <span className="ml-2 font-normal tracking-normal normal-case">{note}</span>}
+        {hint && <span className="ml-2 font-normal tracking-normal normal-case">{hint}</span>}
       </dt>
       <dd className={`num mt-1 text-2xl font-semibold ${tone}`}>{value}</dd>
+      {sub && (
+        <dd className="mt-1 truncate text-xs text-muted" title={typeof sub === "string" ? sub : undefined}>
+          {sub}
+        </dd>
+      )}
     </div>
   );
 }
@@ -235,7 +321,7 @@ function Cell({
 }) {
   return (
     <td
-      className={`py-2.5 pr-3 align-middle ${numeric ? "num text-right" : ""} ${muted ? "text-muted" : ""} ${tone}`}
+      className={`py-3 pr-3 align-middle ${numeric ? "num text-right" : ""} ${muted ? "text-muted" : ""} ${tone}`}
     >
       {children}
     </td>

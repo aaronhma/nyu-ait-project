@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { HeroBackdrop } from "@/components/hero-backdrop";
+import { CornerImage } from "@/components/market-image";
 import { VenueBadge } from "@/components/venue-badge";
 import { getCurrentUser } from "@/lib/auth";
 import { formatChance, formatVolume } from "@/lib/markets/format";
@@ -81,18 +82,29 @@ function Trending({ events }: { events: ListedEvent[] }) {
       <ul className="mt-8 grid gap-px overflow-hidden rounded-xl border border-line bg-line sm:grid-cols-2 lg:grid-cols-3">
         {events.map((event) => (
           <li key={`${event.platform}:${event.eventId}`} className="bg-paper">
+            {/* --card is the card's color, hovered or not, so the frosted
+                title matches it exactly. */}
             <Link
               href={event.href}
               prefetch={false}
-              className={`group flex h-full flex-col p-5 hover:bg-canvas/40 ${ring} focus-visible:-outline-offset-2`}
+              className={`group relative isolate flex h-full flex-col overflow-hidden bg-(--card) p-5 [--card:var(--color-paper)] hover:[--card:color-mix(in_srgb,var(--color-canvas)_40%,var(--color-paper))] ${ring} focus-visible:-outline-offset-2`}
             >
+              <CornerImage
+                pictures={cornerPictures(event)}
+                categoryKey={event.categoryKey}
+                className="-top-4 -right-4 size-28"
+              />
               <div className="flex items-center gap-2 text-xs text-muted">
                 <VenueBadge platform={event.platform} short />
                 <span className="truncate capitalize">{event.category}</span>
               </div>
-              <p className="mt-3 line-clamp-2 min-h-10 leading-5 font-medium group-hover:underline group-hover:underline-offset-4">
-                {event.title}
-              </p>
+              {/* As wide as its text, so only a title long enough to reach the
+                  picture frosts the part behind it. */}
+              <div className="mt-3 min-h-10">
+                <p className="-mx-1.5 line-clamp-2 w-fit max-w-[calc(100%+0.75rem)] rounded-md bg-[color-mix(in_srgb,var(--card)_55%,transparent)] px-1.5 leading-5 font-medium backdrop-blur-md group-hover:underline group-hover:underline-offset-4">
+                  {event.title}
+                </p>
+              </div>
               <div className="mt-auto flex items-end justify-between gap-4 pt-5">
                 <div className="min-w-0">
                   <p className="truncate text-xs text-muted">{event.subtitle}</p>
@@ -139,6 +151,13 @@ function Closing({ start, signedIn }: { start: Start; signedIn: boolean }) {
       </div>
     </Section>
   );
+}
+
+// The leading outcome's picture, then the event's own artwork.
+function cornerPictures(event: ListedEvent) {
+  const lead = event.contracts.find((contract) => contract.id === event.leadId)?.image;
+  const pictures = lead ? [lead, ...event.images] : event.images;
+  return pictures.filter((picture, index) => pictures.findIndex((other) => other.src === picture.src) === index);
 }
 
 function Section({ children, last = false }: { children: ReactNode; last?: boolean }) {

@@ -1,12 +1,18 @@
 import { marketPath } from "./query";
-import type { Contract, ListedEvent, Tick } from "./types";
+import type { Contract, ListedEvent, Picture, Tick } from "./types";
 
 type EventDraft = Pick<
   ListedEvent,
-  "platform" | "eventId" | "title" | "category" | "series" | "volume" | "contracts"
+  "platform" | "eventId" | "title" | "category" | "series" | "volume" | "images" | "contracts"
 > & { openTime?: string | null; settleTime?: string | null };
 
+// An event's pictures, apart from its prices: its artwork, and each
+// outcome's picture by contract id.
+export type EventPictures = { images: Picture[]; outcomes: Record<string, Picture> };
+
 const CENT_TICKS: Tick = { start: 0, end: 1, step: 0.01 };
+// Kalshi serves each series' artwork here, named by its ticker.
+const KALSHI_SERIES_IMAGES = "https://assets.kalshi.com/series-images-webp";
 
 export function chanceOf({ yesBid, yesAsk, last }: Pick<Contract, "yesBid" | "yesAsk" | "last">) {
   if (last != null && last > 0 && last <= 1) return last;
@@ -77,6 +83,28 @@ export function parsePolymarketEvent(payload: unknown): ListedEvent | null {
   return root ? polymarketEvent(asRecord(root.event) ?? root) : null;
 }
 
+export function picturesOf(event: ListedEvent): EventPictures {
+  const outcomes: Record<string, Picture> = {};
+  for (const contract of event.contracts) {
+    if (contract.image) outcomes[contract.id] = contract.image;
+  }
+  return { images: event.images, outcomes };
+}
+
+// Kalshi's trade API sends no pictures, so its events borrow them from
+// another listing of the same event, matched by contract id.
+export function withPictures(event: ListedEvent, pictures: EventPictures | null): ListedEvent {
+  if (!pictures) return event;
+  return {
+    ...event,
+    images: pictures.images.length > 0 ? pictures.images : event.images,
+    contracts: event.contracts.map((contract) => ({
+      ...contract,
+      image: contract.image ?? pictures.outcomes[contract.id] ?? null,
+    })),
+  };
+}
+
 // An event with no contracts is not listed.
 function summarize(draft: EventDraft): ListedEvent | null {
   if (draft.contracts.length === 0) return null;
@@ -106,6 +134,7 @@ function summarize(draft: EventDraft): ListedEvent | null {
     settleTime: draft.settleTime ?? null,
     open: open.length > 0,
     href: marketPath(draft.platform, draft.eventId),
+    images: draft.images,
     contracts: byChance(draft.contracts),
   };
 }
@@ -135,6 +164,7 @@ function kalshiEvent(value: unknown, volumeKey: "recent_volume" | "volume") {
     category: str(event.category) ?? "Other",
     series: str(event.series_ticker),
     volume: num(event[volumeKey]),
+    images: kalshiImages(event),
     contracts: asArray(event.markets).flatMap((market) => kalshiContract(market) ?? []),
     openTime: earliest(markets.map((market) => str(market?.open_time))),
     settleTime: earliest(markets.map((market) => str(market?.expected_expiration_time))),
@@ -164,7 +194,18 @@ function kalshiContract(value: unknown): Contract | null {
     settlement: result === "yes" ? 1 : result === "no" ? 0 : null,
     ticks: kalshiTicks(market.price_ranges),
     rules: joinRules(str(market.rules_primary), str(market.rules_secondary)),
+    image: picture(market.image_url_light_mode, market.image_url_dark_mode),
   };
+}
+
+// Search names the artwork, or an override of it. The trade API names neither,
+// so its events fall back to the series' artwork, by ticker.
+function kalshiImages(event: Record<string, unknown>): Picture[] {
+  const meta = asRecord(event.product_metadata);
+  const series = str(event.series_ticker);
+  const fallback = series ? `${KALSHI_SERIES_IMAGES}/${encodeURIComponent(series)}.webp` : null;
+  const found = picture(meta?.custom_image_url) ?? picture(meta?.image_url) ?? picture(fallback);
+  return found ? [found] : [];
 }
 
 // Kalshi lists price bands, e.g. 0.1¢ steps below 10¢ and 1¢ steps above.
@@ -196,6 +237,7 @@ function polymarketEvent(value: unknown) {
     category: str(event.category) ?? "Other",
     series: str(event.seriesSlug),
     volume: num(event.volume24hr) ?? num(event.volume),
+    images: polymarketImages(event),
     contracts: asArray(event.markets).flatMap((market) => polymarketContract(market, title) ?? []),
     // startDate is when a game begins, not when trading opened.
     openTime: str(event.createdAt) ?? str(event.startDate),
@@ -228,7 +270,36 @@ function polymarketContract(value: unknown, eventTitle: string): Contract | null
     settlement: status.includes("RESOLVED") ? polymarketYesPrice(market) : null,
     ticks: [{ start: 0, end: 1, step: tickSize(market.orderPriceMinTickSize) }],
     rules: str(market.description),
+    // A game's market has no picture of its own, but its YES side is a team.
+    image: picture(market.image) ?? picture(asRecord(longSides(market)[0]?.team)?.logo),
   };
+}
+
+// A head-to-head game has no artwork, so it shows both teams' logos.
+function polymarketImages(event: Record<string, unknown>): Picture[] {
+  const own = picture(event.image);
+  if (own) return [own];
+  const teams = asArray(event.teams).map((team) => picture(asRecord(team)?.logo));
+  return teams.length === 2 && teams.every((team) => team != null) ? (teams as Picture[]) : [];
+}
+
+// A picture from https addresses only, with its dark version where that differs.
+function picture(light: unknown, dark?: unknown): Picture | null {
+  const src = imageUrl(light) ?? imageUrl(dark);
+  if (!src) return null;
+  const alternate = imageUrl(dark);
+  return { src, dark: alternate && alternate !== src ? alternate : null };
+}
+
+function imageUrl(value: unknown) {
+  const text = str(value);
+  if (!text) return null;
+  try {
+    const url = new URL(text);
+    return url.protocol === "https:" ? url.href : null;
+  } catch {
+    return null;
+  }
 }
 
 // The YES ("long") side's own price. `outcomePrices` is ordered long side
