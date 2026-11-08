@@ -299,3 +299,72 @@ const GROUP: Record<OrderStatus, JournalRow["group"]> = {
   rejected: "canceled",
   expired: "canceled",
 };
+
+// The paper account as the accounts page shows it: where its money is, how it
+// has done since it started, and what a reset would delete.
+export type PaperAccount = {
+  id: string;
+  label: string;
+  startingCash: number;
+  cash: number;
+  // Cash promised to resting buy orders.
+  reserved: number;
+  // Open positions at live prices, or at cost where a market did not answer.
+  positionsValue: number;
+  equity: number;
+  pnl: number;
+  openedAt: string;
+  counts: { positions: number; openOrders: number; orders: number; filled: number; notes: number; settlements: number };
+};
+
+export async function loadPaperAccount(odds: OddsFormat): Promise<PaperAccount | null> {
+  const supabase = await createClient();
+  const { data: account } = await supabase
+    .from("accounts")
+    .select("id, label, cash, starting_cash, created_at")
+    .eq("kind", "paper")
+    .order("created_at")
+    .limit(1)
+    .maybeSingle<{ id: string; label: string; cash: number; starting_cash: number | null; created_at: string }>();
+  if (!account) return null;
+
+  const count = (table: "orders" | "paper_settlements") =>
+    supabase.from(table).select("id", { count: "exact", head: true }).eq("account_id", account.id);
+  const [portfolio, orders, filled, notes, settlements] = await Promise.all([
+    loadPortfolio(account.id, odds),
+    count("orders"),
+    count("orders").eq("status", "filled"),
+    count("orders").not("thesis", "is", null),
+    count("paper_settlements"),
+  ]);
+  const { data: resting } = await supabase
+    .from("orders")
+    .select("price, quantity, filled_quantity")
+    .eq("account_id", account.id)
+    .eq("action", "buy")
+    .eq("status", "resting")
+    .overrideTypes<{ price: number; quantity: number; filled_quantity: number }[], { merge: false }>();
+
+  const startingCash = account.starting_cash ?? 10_000;
+  const positionsValue = portfolio.summary.positionsValue;
+  const equity = account.cash + positionsValue;
+  return {
+    id: account.id,
+    label: account.label,
+    startingCash,
+    cash: account.cash,
+    reserved: (resting ?? []).reduce((total, order) => total + (order.quantity - order.filled_quantity) * order.price, 0),
+    positionsValue,
+    equity,
+    pnl: equity - startingCash,
+    openedAt: account.created_at,
+    counts: {
+      positions: portfolio.positions.length,
+      openOrders: portfolio.openOrders.length,
+      orders: orders.count ?? 0,
+      filled: filled.count ?? 0,
+      notes: notes.count ?? 0,
+      settlements: settlements.count ?? 0,
+    },
+  };
+}

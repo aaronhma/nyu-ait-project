@@ -2,6 +2,7 @@ import "server-only";
 
 import { cached } from "./cache";
 import {
+  chanceOf,
   interleave,
   matchesQuery,
   parseKalshiEvent,
@@ -43,6 +44,28 @@ const POLY_CATEGORIES: Record<CategoryFilter, string[]> = {
 export function loadBoard(query: BoardQuery) {
   const key = `board:${query.venue}:${query.category}:${query.sort}:${query.page}:${query.q.toLowerCase()}`;
   return cached(key, 12_000, () => fetchBoard(query));
+}
+
+// Kalshi's busiest open events by 24-hour volume. Its search lists events by
+// trending, not volume, so this sorts a large page itself. Polymarket US
+// reports only lifetime volume, so it cannot be ranked by what trades now.
+export function loadMostTraded(count: number) {
+  return cached(`most-traded:${count}`, 30_000, async () => {
+    const events = await kalshiSearch("", 100);
+    return events
+      .filter((event) => event.volume != null && event.volume > 0)
+      .sort((left, right) => (right.volume ?? 0) - (left.volume ?? 0))
+      .slice(0, count)
+      .map(withLikeliest);
+  });
+}
+
+// Shows the likeliest open outcome, even a near-certain one, which the board
+// skips on ladders. Contracts arrive likeliest first.
+function withLikeliest(event: ListedEvent): ListedEvent {
+  const top = event.contracts.find((contract) => contract.open && chanceOf(contract) != null);
+  if (!top) return event;
+  return { ...event, subtitle: top.label, leadId: top.id, yesBid: top.yesBid, yesAsk: top.yesAsk, chance: chanceOf(top) };
 }
 
 // Null for an unknown platform, a malformed id, or an event the exchange does not list.

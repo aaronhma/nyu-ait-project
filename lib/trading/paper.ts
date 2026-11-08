@@ -162,6 +162,20 @@ export async function cancelPaperOrder(userId: string, orderId: unknown): Promis
 // orders the market has reached, pays out resolved markets, and cancels resting
 // orders in markets that closed. Resting orders are checked only when this
 // runs, which is whenever the portfolio loads.
+// Back to $10,000 with every order, fill, position, payout and journal note
+// deleted. The account itself (and its id) stays.
+export async function resetPaperAccount(userId: string, accountId: unknown): Promise<TradeResult> {
+  if (!hasSupabaseSecret()) return { error: SETUP };
+  if (typeof accountId !== "string" || !UUID.test(accountId)) return { error: "Reset your own paper account." };
+  const { error } = await createAdminClient().rpc("paper_reset_account", { p_user: userId, p_account: accountId });
+  if (!error) return { ok: true, message: "Your paper account is reset to $10,000." };
+  if (error.code === "PGRST202") {
+    return { error: "Resetting needs the paper reset migration (20261108120000_paper_reset.sql) run in Supabase." };
+  }
+  if (error.message === "paper_account_unavailable") return { error: "Reset your own paper account." };
+  return { error: "The account could not be reset. Try again." };
+}
+
 export async function syncPaper(userId: string) {
   if (!hasSupabaseSecret()) return;
   const supabase = await createClient();

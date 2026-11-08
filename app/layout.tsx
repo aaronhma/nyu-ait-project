@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Familjen_Grotesk, Spline_Sans_Mono } from "next/font/google";
 import { OddsProvider } from "@/components/odds";
+import { SiteFooter } from "@/components/site-footer";
 import { SiteNav } from "@/components/site-nav";
 import { getCurrentUser } from "@/lib/auth";
 import { getOddsFormat } from "@/lib/odds";
@@ -38,9 +39,14 @@ export default async function RootLayout({
       suppressHydrationWarning
     >
       <head>
+        {/* Runs as the HTML parses, before first paint, so there is no flash of
+            the wrong theme. React only warns about it in development, when an
+            error makes it rebuild the page in the browser; fix that error and
+            the warning goes with it. next/script's beforeInteractive is not a
+            substitute: in the App Router it waits for Next's JavaScript. */}
         <script dangerouslySetInnerHTML={{ __html: themeBoot }} />
       </head>
-      <body className="min-h-full overflow-x-clip bg-canvas font-sans text-ink antialiased">
+      <body className="flex min-h-full flex-col overflow-x-clip bg-canvas font-sans text-ink antialiased">
         <a
           href="#content"
           className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-10 focus:rounded-md focus:bg-paper focus:px-3 focus:py-2"
@@ -49,9 +55,10 @@ export default async function RootLayout({
         </a>
         <OddsProvider saved={odds}>
           <SiteNav user={user} />
-          <main id="content" className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
+          <main id="content" className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:px-8">
             {children}
           </main>
+          <SiteFooter />
         </OddsProvider>
       </body>
     </html>
