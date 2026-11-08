@@ -87,6 +87,9 @@ function leader(teams: [LiveTeam, LiveTeam]) {
 
 const shortName = (team: LiveTeam) => team.short ?? team.name;
 
+// Sports scored in sets of games, with a game in play: one row per player.
+const inSets = (sport: Sport) => sport === "tennis" || sport === "table-tennis";
+
 // For the markets board: "● Q2 4:12  HOU 10–3 LAC".
 export function ScoreLine({ score, className = "" }: { score: LiveScore; className?: string }) {
   if (!hasScore(score)) return null;
@@ -94,6 +97,10 @@ export function ScoreLine({ score, className = "" }: { score: LiveScore; classNa
   const ahead = leader(score.teams);
   // A final fades the loser; a game in play shows both sides plainly.
   const faded = (side: 0 | 1) => score.phase === "final" && ahead != null && ahead !== side;
+  // Tennis in play shows the set being played and the game's points, since
+  // sets won reads 0–0 through the whole first set. A final shows sets won.
+  const set = inSets(score.sport) && score.phase === "live" ? score.periods.at(-1) : undefined;
+  const shown = set ? set.scores : [first.score, second.score];
 
   return (
     <span className={`inline-flex min-w-0 items-center gap-2 ${className}`}>
@@ -101,15 +108,21 @@ export function ScoreLine({ score, className = "" }: { score: LiveScore; classNa
       {/* Inline text, so a narrow row cuts it with an ellipsis. */}
       <span className="num min-w-0 truncate text-ink">
         <span className={faded(0) ? "text-muted" : ""}>
-          {shortName(first)} {first.score ?? "–"}
+          {shortName(first)} {shown[0] ?? "–"}
         </span>
         <span aria-hidden className="text-muted">
           {" – "}
         </span>
         <span className="sr-only">, </span>
         <span className={faded(1) ? "text-muted" : ""}>
-          {second.score ?? "–"} {shortName(second)}
+          {shown[1] ?? "–"} {shortName(second)}
         </span>
+        {set && score.points && (
+          <span className="text-muted">
+            {" "}
+            <span className="sr-only">game </span>({score.points[0]}–{score.points[1]})
+          </span>
+        )}
       </span>
     </span>
   );
@@ -121,6 +134,7 @@ function holds(sport: Sport) {
 
 // The event page's scorebug: each side at its edge, the clock and score between.
 export function Scoreboard({ game, stale }: { game: LiveScore; stale: boolean }) {
+  if (inSets(game.sport) && game.phase !== "pre") return <SetsBoard game={game} stale={stale} />;
   const ahead = leader(game.teams);
   const scored = hasScore(game);
   const faded = (side: 0 | 1) => game.phase === "final" && ahead != null && ahead !== side;
@@ -182,11 +196,111 @@ export function Scoreboard({ game, stale }: { game: LiveScore; stale: boolean })
   );
 }
 
+// Tennis and table tennis, as broadcasts show them: each player's games in
+// every set, the set winner's in bold, and the game in play's points.
+function SetsBoard({ game, stale }: { game: LiveScore; stale: boolean }) {
+  const { periods: sets, points } = game;
+  const playing = game.phase === "live" || game.phase === "break";
+  const ahead = leader(game.teams);
+  const final = game.phase === "final";
+  // While play goes on, the last set listed is the one being played.
+  const settled = (index: number) => !playing || index < sets.length - 1;
+  const setWinner = (index: number) => {
+    const [a, b] = sets[index].scores;
+    return !settled(index) || a == null || b == null || a === b ? null : a > b ? 0 : 1;
+  };
+  const caption = game.teams
+    .map((team, side) => `${team.name}: ${sets.map((set) => set.scores[side] ?? 0).join(", ")}${points ? `, ${points[side]}` : ""}`)
+    .join("; ");
+
+  return (
+    <section aria-label="Scoreboard" className="overflow-hidden rounded-xl border border-line bg-paper">
+      <header className="flex items-center justify-between gap-4 border-b border-line px-4 py-2.5 text-xs">
+        <Phase score={game} className="text-sm font-medium" />
+        {game.league && <span className="min-w-0 truncate tracking-wider text-muted uppercase">{game.league}</span>}
+      </header>
+      <table className="w-full border-collapse">
+        <caption className="sr-only">{caption}</caption>
+        <thead>
+          <tr className="text-xs text-muted">
+            <th scope="col" className="pt-2.5 pl-4 text-left font-normal">
+              <span className="sr-only">Player</span>
+            </th>
+            {sets.map((set) => (
+              <th key={set.label} scope="col" className="num w-9 pt-2.5 text-center font-normal">
+                <span className="sr-only">Set </span>
+                {set.label}
+              </th>
+            ))}
+            {points && (
+              <th scope="col" className="w-16 pt-2.5 pr-4 text-right font-normal">
+                Game
+              </th>
+            )}
+          </tr>
+        </thead>
+        <tbody>
+          {game.teams.map((team, index) => {
+            const side = index as 0 | 1;
+            const lost = final && ahead != null && ahead !== side;
+            return (
+              <tr key={side}>
+                <th scope="row" className={`pt-2 pl-4 text-left font-normal ${side === 1 ? "pb-3.5" : ""}`}>
+                  <span className="flex min-w-0 items-center gap-3">
+                    <OutcomeImage picture={team.logo} label={shortName(team)} className="size-8 rounded-md" />
+                    <span className={`truncate ${final && !lost ? "font-semibold" : "font-medium"} ${lost ? "text-muted" : "text-ink"}`}>
+                      {team.name}
+                    </span>
+                    {playing && game.possession === side && (
+                      <span title={holds(game.sport)} className="inline-flex shrink-0">
+                        <span aria-hidden className="size-2 rounded-full bg-accent" />
+                        <span className="sr-only">{holds(game.sport)}</span>
+                      </span>
+                    )}
+                  </span>
+                </th>
+                {sets.map((set, setIndex) => {
+                  const winner = setWinner(setIndex);
+                  const tone = winner == null ? "text-ink" : winner === side ? "font-semibold text-ink" : "text-muted";
+                  // The tiebreak's points go beside the loser's games: 7–6(5).
+                  const tiebreak = set.tiebreak && winner != null && winner !== side ? set.tiebreak[side] : null;
+                  return (
+                    <td key={set.label} className={`num w-9 pt-2 text-center text-lg ${side === 1 ? "pb-3.5" : ""} ${tone}`}>
+                      {set.scores[side] ?? "–"}
+                      {tiebreak != null && <sup className="ml-px text-[0.6rem] font-normal text-muted">{tiebreak}</sup>}
+                    </td>
+                  );
+                })}
+                {points && (
+                  <td className={`w-16 pt-2 pr-4 text-right ${side === 1 ? "pb-3.5" : ""}`}>
+                    <span className="num inline-flex min-w-10 justify-center rounded-md bg-canvas px-2 py-0.5 text-lg font-semibold text-ink">
+                      {points[side]}
+                    </span>
+                  </td>
+                )}
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      {(game.delayed || stale) && (
+        <p className="border-t border-line px-4 py-2 text-xs text-muted">
+          {game.delayed ? "The venue's feed is running behind." : "Score refresh failed, retrying."}
+        </p>
+      )}
+    </section>
+  );
+}
+
 type TabKey = "plays" | "stats";
 
 // Play-by-play and stats, as the venue publishes them.
 export function GameCenter({ game, platform, at }: { game: LiveGame; platform: Platform; at: string | null }) {
-  const lineScore = game.phase !== "pre" && game.periods.some((period) => period.scores.some((value) => value != null));
+  // A tennis scoreboard already shows every set.
+  const lineScore =
+    !inSets(game.sport) &&
+    game.phase !== "pre" &&
+    game.periods.some((period) => period.scores.some((value) => value != null));
   const tabs = (
     [
       ["plays", "Play-by-Play", game.plays.length > 0],

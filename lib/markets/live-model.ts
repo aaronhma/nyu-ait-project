@@ -170,6 +170,7 @@ export function kalshiScore(info: KalshiGameInfo, live: KalshiLive): LiveScore |
     start: info.start,
     teams,
     possession: phase === "live" ? kalshiPossession(info, d) : null,
+    points: phase === "live" && sport === "tennis" ? kalshiPoints(info, d) : null,
     situation: phase === "live" ? kalshiSituation(info, d, teams) : null,
     periods: padPeriods(sport, kalshiPeriods(info, d)),
     lastPlay: str(asRecord(d.last_play)?.description) ?? str(d.last_play),
@@ -284,6 +285,21 @@ function kalshiPossession(info: KalshiGameInfo, d: Rec): 0 | 1 | null {
   return index === 0 || index === 1 ? index : null;
 }
 
+// The game in play: 0, 15, 30, 40, and AD for the side Kalshi names in
+// `advantage`. A tiebreak counts points plainly.
+function kalshiPoints(info: KalshiGameInfo, d: Rec): [string, string] | null {
+  const values = info.sides.map((side) => d[`${side.key}_current_round_score`]);
+  if (values.every((value) => value == null || value === "")) return null;
+  const ahead = str(d.advantage);
+  const [first, second] = info.sides.map((side, index) => {
+    if (ahead && (ahead === side.targetId || ahead === side.key)) return "AD";
+    const value = values[index];
+    if (value === 50 || (typeof value === "string" && /^a(d|dv)?$/i.test(value.trim()))) return "AD";
+    return num(value)?.toString() ?? "0";
+  });
+  return [first, second];
+}
+
 // Football's down and distance, and calls under review.
 function kalshiSituation(info: KalshiGameInfo, d: Rec, teams: Pair<LiveTeam>): string | null {
   if (d.is_under_review === true) return "Under review";
@@ -310,10 +326,15 @@ function kalshiPeriods(info: KalshiGameInfo, d: Rec): LivePeriod[] {
   const rounds = [asArray(d[`${first.key}_round_scores`]), asArray(d[`${second.key}_round_scores`])];
   const sets = Math.max(rounds[0].length, rounds[1].length);
   if (sets > 0) {
-    return Array.from({ length: sets }, (_, index) => ({
-      label: String(index + 1),
-      scores: [num(asRecord(rounds[0][index])?.score), num(asRecord(rounds[1][index])?.score)],
-    }));
+    return Array.from({ length: sets }, (_, index): LivePeriod => {
+      const [mine, theirs] = [asRecord(rounds[0][index]), asRecord(rounds[1][index])];
+      const tiebreak: [number | null, number | null] = [num(mine?.tiebreak_score), num(theirs?.tiebreak_score)];
+      return {
+        label: String(index + 1),
+        scores: [num(mine?.score), num(theirs?.score)],
+        ...(tiebreak[0] != null || tiebreak[1] != null ? { tiebreak } : {}),
+      };
+    });
   }
 
   // Esports: { period_1: 13, period_2: 10 }
@@ -678,7 +699,7 @@ export function polymarketScore(event: Rec): LiveScore | null {
   if (teamInfo.length !== 2) return null;
 
   const sport = sportOf(POLY_SPORTS, str(state.type) ?? str(raw[0]?.league)) ?? "other";
-  const [scoreA, scoreB] = scorePair(str(state.score) ?? str(event.score));
+  const scoreText = str(state.score) ?? str(event.score);
   const period = str(state.period) ?? str(event.period);
   const elapsed = str(state.elapsed) ?? str(event.elapsed);
   const live = (state.live ?? event.live) === true;
@@ -693,40 +714,47 @@ export function polymarketScore(event: Rec): LiveScore | null {
             ? "break"
             : "live"
           : "pre";
+  // Tennis scores every set and the game in play. Its big number is sets won.
+  const tennis = sport === "tennis" ? parseTennisScore(scoreText, period, phase === "live" || phase === "break") : null;
+  const [scoreA, scoreB] = tennis ? tennis.won : scorePair(scoreText);
   const teams: Pair<LiveTeam> = [
     { ...teamInfo[0], score: phase === "pre" ? null : scoreA, note: null },
     { ...teamInfo[1], score: phase === "pre" ? null : scoreB, note: null },
   ];
   const football = asRecord(state.footballState);
   const drive = asRecord(football?.driveState);
+  // Team ids arrive as numbers in some places and text in others.
   const indexOf = (id: unknown) => {
-    const index = teams.findIndex((team) => team.id != null && team.id === str(id));
+    const wanted = typeof id === "number" ? String(id) : str(id);
+    const index = teams.findIndex((team) => team.id != null && team.id === wanted);
     return index === 0 || index === 1 ? index : null;
   };
+  const serving = asRecord(state.tennisState)?.servingTeamId;
   const update = asRecord(asRecord(event.metadata)?.latestGameUpdate);
 
   return {
     sport,
     league: str(raw[0]?.league)?.toUpperCase() ?? str(event.seriesSlug)?.replace(/-\d+$/, "").toUpperCase() ?? null,
     phase,
-    status: polymarketStatus(sport, phase, period, elapsed),
+    status: tennis && phase === "live" ? tennisStatus(period, tennis.sets.length) : polymarketStatus(sport, phase, period, elapsed),
     start: str(event.startTime) ?? str(event.startDate),
     teams,
-    possession: phase === "live" ? indexOf(drive?.possessionTeamId) : null,
+    possession: phase === "live" ? indexOf(drive?.possessionTeamId ?? serving) : null,
+    points: phase === "live" ? (tennis?.points ?? null) : null,
     situation: phase === "live" ? polymarketSituation(state, teams, indexOf) : null,
-    periods: padPeriods(
-      sport,
-      asArray(state.periodScores).flatMap((item, index): LivePeriod[] => {
-        const row = asRecord(item);
-        if (!row) return [];
-        const scores = records(row.scores);
-        const scoreOf = (team: LiveTeam) => num(scores.find((entry) => str(entry.competitorId) === team.id)?.score);
-        return [{ label: str(row.label) ?? String(index + 1), scores: [scoreOf(teams[0]), scoreOf(teams[1])] }];
-      }),
-    ),
+    periods: tennis ? tennis.sets : padPeriods(sport, polymarketPeriods(state, teams)),
     lastPlay: update ? [str(update.title), str(update.subtitle)].filter(Boolean).join(": ") || null : null,
     delayed: false,
   };
+}
+
+// Each period's points, by team id. Polymarket lists the home side first here.
+function polymarketPeriods(state: Rec, teams: Pair<LiveTeam>): LivePeriod[] {
+  return records(state.periodScores).map((row, index) => {
+    const scores = records(row.scores);
+    const scoreOf = (team: LiveTeam) => num(scores.find((entry) => str(entry.competitorId) === team.id)?.score);
+    return { label: str(row.label) ?? String(index + 1), scores: [scoreOf(teams[0]), scoreOf(teams[1])] };
+  });
 }
 
 function polymarketTeam(team: Rec): TeamInfo {
@@ -738,6 +766,54 @@ function polymarketTeam(team: Rec): TeamInfo {
     logo: picture(team.logo, team.longIconDark ?? team.shortIconDark),
     record: str(team.record),
   };
+}
+
+// Polymarket US writes tennis as each set's games, the set in play last, then
+// the game's points after a colon: "6-4, 3-2:15-40". A set won in a tiebreak
+// reads "7-6(7-5)". This follows polymarket.us's own reading of it.
+export function parseTennisScore(value: string | null, period: string | null, playing: boolean) {
+  // "2-1|Decision - Retired" carries how the match ended.
+  const text = value?.split("|")[0].trim() ?? "";
+  if (!text || period === "NS") return null;
+  const [setsPart, pointsPart] = text.split(":");
+  const over = !!period && /FT/i.test(period);
+  const sets = setsPart
+    .split(",")
+    .flatMap((part): LivePeriod[] => {
+      const tiebreak = part.trim().match(/^(\d+)-(\d+)\((\d+)-(\d+)\)$/);
+      if (tiebreak) {
+        const [, a, b, c, d] = tiebreak.map(Number);
+        return [{ label: "", scores: [a, b], tiebreak: [c, d] }];
+      }
+      const games = part.trim().match(/^(\d+)-(\d+)$/);
+      return games ? [{ label: "", scores: [Number(games[1]), Number(games[2])] }] : [];
+    })
+    .map((set, index) => ({ ...set, label: String(index + 1) }));
+  // A match not started is "0-0".
+  const started = !(sets.length === 1 && sets[0].scores[0] === 0 && sets[0].scores[1] === 0 && !pointsPart);
+  // In play, the last set is the one being played, unless a tiebreak settled it.
+  const current = playing && !over && sets.length > 0 && !sets.at(-1)!.tiebreak;
+  const done = current ? sets.slice(0, -1) : sets;
+  const won: [number, number] = [
+    done.filter((set) => (set.scores[0] ?? 0) > (set.scores[1] ?? 0)).length,
+    done.filter((set) => (set.scores[1] ?? 0) > (set.scores[0] ?? 0)).length,
+  ];
+  const points = pointsPart && !over ? pointsPart.split("-").map((point) => point.trim()) : [];
+  return {
+    sets: started ? sets : [],
+    won,
+    points: points.length === 2 && points.every(Boolean) ? (points.map(tennisPoint) as [string, string]) : null,
+  };
+}
+
+function tennisPoint(point: string) {
+  return /^a(d|dv)?$/i.test(point) ? "AD" : point;
+}
+
+// "S2" as "Set 2".
+function tennisStatus(period: string | null, sets: number) {
+  const number = period?.match(/^S(\d+)$/i)?.[1];
+  return `Set ${number ?? Math.max(1, sets)}`;
 }
 
 function polymarketStatus(sport: Sport, phase: LivePhase, period: string | null, elapsed: string | null) {

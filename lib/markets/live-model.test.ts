@@ -5,6 +5,7 @@ import {
   padPeriods,
   parseKalshiLive,
   parseKalshiMilestone,
+  parseTennisScore,
   periodLabel,
   polymarketGame,
   polymarketGameRef,
@@ -634,5 +635,123 @@ describe("events and their games", () => {
     });
     expect(event?.game?.score?.status).toBe("Q2 12:05");
     expect(event?.game?.score?.teams.map((team) => team.score)).toEqual([10, 3]);
+  });
+});
+
+describe("tennis", () => {
+  const kozlov = "77bcaffd-585e-485c-a691-a17865c98b8c";
+  const mayo = "3ae26a20-6fe2-434f-99dd-cc98b75fcaa0";
+  const info = () =>
+    withKalshiTeams(
+      parseKalshiMilestone({
+        type: "tennis_tournament_singles",
+        title: "Stefan Kozlov vs Aidan Mayo",
+        details: { first_competitor_id: kozlov, second_competitor_id: mayo, tour: "ATP Challenger" },
+      })!,
+      new Map([
+        [kozlov, { name: "Stefan Kozlov", details: { abbreviation: "KOZ" } }],
+        [mayo, { name: "Aidan Mayo", details: { abbreviation: "MAY" } }],
+      ]),
+    );
+  const live = (details: Record<string, unknown>) => ({
+    type: "tennis_tournament_singles",
+    details: {
+      status: "live",
+      widget_status: "live",
+      competitor1_id: kozlov,
+      competitor2_id: mayo,
+      competitor1_overall_score: 1,
+      competitor2_overall_score: 0,
+      completed_rounds: 1,
+      // The set being played is listed too.
+      competitor1_round_scores: [
+        { outcome: "winner", score: 7, tiebreak_score: 7 },
+        { outcome: "ongoing", score: 2 },
+      ],
+      competitor2_round_scores: [
+        { outcome: "loser", score: 6, tiebreak_score: 3 },
+        { outcome: "ongoing", score: 3 },
+      ],
+      competitor1_current_round_score: 15,
+      competitor2_current_round_score: 30,
+      server: mayo,
+      advantage: "",
+      ...details,
+    },
+  });
+
+  it("reads Kalshi's sets, tiebreaks, server and the game's points", () => {
+    const score = kalshiScore(info(), live({}))!;
+    expect(score.status).toBe("Set 2");
+    expect(score.teams.map((team) => [team.short, team.score])).toEqual([
+      ["KOZ", 1],
+      ["MAY", 0],
+    ]);
+    expect(score.periods).toEqual([
+      { label: "1", scores: [7, 6], tiebreak: [7, 3] },
+      { label: "2", scores: [2, 3] },
+    ]);
+    expect(score.possession).toBe(1);
+    expect(score.points).toEqual(["15", "30"]);
+  });
+
+  it("shows AD for the player Kalshi names with the advantage", () => {
+    const deuce = live({ competitor1_current_round_score: 40, competitor2_current_round_score: 40 });
+    expect(kalshiScore(info(), deuce)!.points).toEqual(["40", "40"]);
+    const advantage = live({ competitor1_current_round_score: 40, competitor2_current_round_score: 40, advantage: mayo });
+    expect(kalshiScore(info(), advantage)!.points).toEqual(["40", "AD"]);
+    // No points once the match is over.
+    expect(kalshiScore(info(), live({ status: "closed", widget_status: "finished" }))!.points).toBeNull();
+  });
+
+  it("reads Polymarket's sets, the set in play and the game's points", () => {
+    expect(parseTennisScore("5-4:0-0", "S1", true)).toEqual({
+      sets: [{ label: "1", scores: [5, 4] }],
+      won: [0, 0],
+      points: ["0", "0"],
+    });
+    expect(parseTennisScore("6-4, 3-2:15-40", "S2", true)?.won).toEqual([1, 0]);
+    expect(parseTennisScore("7-6(7-5), 2-1:A-40", "S2", true)).toEqual({
+      sets: [
+        { label: "1", scores: [7, 6], tiebreak: [7, 5] },
+        { label: "2", scores: [2, 1] },
+      ],
+      won: [1, 0],
+      points: ["AD", "40"],
+    });
+    // Some feeds send every set but no points.
+    expect(parseTennisScore("5-7, 6-1, 1-0", "S3", true)).toMatchObject({ won: [1, 1], points: null });
+    // Over: every set counts, and the game's points are dropped.
+    expect(parseTennisScore("6-4, 6-7(4-7), 6-2:0-0|Decision - Retired", "FT", false)).toMatchObject({
+      won: [2, 1],
+      points: null,
+    });
+    expect(parseTennisScore("0-0", "S1", true)).toMatchObject({ sets: [], won: [0, 0], points: null });
+  });
+
+  it("builds a Polymarket tennis score with the server", () => {
+    const score = polymarketScore({
+      id: 229458,
+      title: "Coco Gauff vs. Jessica Pegula",
+      teams: [
+        { id: 3139, name: "Coco Gauff", displayAbbreviation: "Gauff" },
+        { id: 3165, name: "Jessica Pegula", displayAbbreviation: "Pegula" },
+      ],
+      eventState: {
+        type: "tennis",
+        score: "6-3, 5-4:30-15",
+        period: "S2",
+        live: true,
+        ended: false,
+        // A number here, where team ids elsewhere are text.
+        tennisState: { tournamentName: "WTA Finals Women Singles", servingTeamId: 3165 },
+      },
+    })!;
+    expect(score).toMatchObject({ sport: "tennis", phase: "live", status: "Set 2", possession: 1, points: ["30", "15"] });
+    expect(score.teams.map((team) => team.score)).toEqual([1, 0]);
+    expect(score.periods.map((period) => period.scores)).toEqual([
+      [6, 3],
+      [5, 4],
+    ]);
   });
 });

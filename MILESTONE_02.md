@@ -22,6 +22,9 @@ https://github.com/nyu-csci-ua-0467-001-002-fall-2026/final-project-aaronhma
 Polytrading uses passwordless email sign-in (Supabase magic links):
 
 1. Go to the `/login` page, enter any email address you can check, and click the sign-in link that gets emailed to you, generally within 60 seconds. You can request another link if you don't receive one. A new email address creates an account automatically.
+
+**Important:** Only 2 emails can be sent per hour due to free plan limitations, so if you receive a rate limit exceeded error, you will need to wait a bit.
+
 2. Once you're signed in, go to the `/watchlists` page and use the **New watchlist** form to create a watchlist. The name you type becomes the URL (for example, "Basketball tonight" becomes `/watchlists/basketball-tonight`). ***(This will change in a future update due to slug uniqueness issues.)***
 3. **Modify**: click the watchlist's title to rename it. The URL slug changes to match. Open any market from `/markets` and use the watch menu to add it to a watchlist, then add or edit a note on that row.
 4. **Delete**: click **Delete** next to the watchlist title and confirm, or remove a single market from the watchlist's table.

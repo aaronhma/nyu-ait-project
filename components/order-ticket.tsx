@@ -1,15 +1,15 @@
 "use client";
 
-import { ArrowLeft, ChevronDown, Minus, Plus } from "lucide-react";
+import { ArrowLeft, ChevronDown, CircleCheck, CircleX, Clock, Minus, Plus } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { placeOrder } from "@/app/trading/actions";
 import { anyPictured, OutcomeImage } from "@/components/market-image";
 import { useOddsFormat } from "@/components/odds";
-import { formatChance, formatCount, formatMoney, formatOdds, limitUnit } from "@/lib/markets/format";
-import { chanceOf } from "@/lib/markets/model";
-import type { Contract, ListedEvent, Platform } from "@/lib/markets/types";
+import { formatCents, formatChance, formatCount, formatMoney, formatOdds, formatWhen, limitUnit } from "@/lib/markets/format";
+import { chanceOf, resolutionOf } from "@/lib/markets/model";
+import { VENUE_LABELS, type Contract, type ListedEvent, type Platform } from "@/lib/markets/types";
 import type { OrderRequest, TradeResult } from "@/lib/trading/paper";
 import type { TradingContext } from "@/lib/trading/portfolio";
 import {
@@ -104,10 +104,17 @@ export function OrderTicket({
       </Shell>
     );
   }
-  if (!contract) {
+  // The outcome picked elsewhere on the page. A closed one shows how it
+  // resolved, rather than the ticket quietly switching to an open one.
+  const picked = event.contracts.find((item) => item.id === contractId) ?? event.contracts[0];
+  if (!contract || !picked.open) {
     return (
       <Shell>
-        <p className="text-sm text-muted">This market is closed for trading.</p>
+        <Closed
+          event={event}
+          contract={picked}
+          onTrade={contract ? () => onContractChange(contract.id) : null}
+        />
       </Shell>
     );
   }
@@ -614,6 +621,83 @@ function Totals({
       <dt className="text-muted">Est. fee</dt>
       <dd className="num text-right">{formatMoney(fee)}</dd>
     </>
+  );
+}
+
+// A closed outcome: how it resolved and what each side paid, or that the
+// venue has yet to settle it.
+function Closed({
+  event,
+  contract,
+  onTrade,
+}: {
+  event: ListedEvent;
+  contract: Contract;
+  onTrade: (() => void) | null;
+}) {
+  const resolution = resolutionOf(contract);
+  const pictured = anyPictured(event.contracts);
+  // In a pick-one event (a Kalshi game, an election), the outcome that won,
+  // when it is not this one.
+  const winners = event.contracts.filter((item) => item.settlement === 1 && !item.sideNames);
+  const winner = winners.length === 1 && winners[0].id !== contract.id ? winners[0] : null;
+  const [yesName, noName] = contract.sideNames
+    ? [`${contract.sideNames[0]} (Yes)`, `${contract.sideNames[1]} (No)`]
+    : ["Yes", "No"];
+  // Yes and No keep their colors. A named side that won reads plainly.
+  const tone = contract.sideNames || !resolution?.side ? "text-ink" : resolution.side === "yes" ? "text-bid" : "text-ask";
+  const Icon = !resolution?.side ? null : contract.sideNames || resolution.side === "yes" ? CircleCheck : CircleX;
+
+  return (
+    <div className="grid gap-4">
+      <div className="flex items-center gap-3">
+        {pictured && <OutcomeImage picture={contract.image} label={contract.label} className="size-11 rounded-lg" />}
+        <div className="min-w-0">
+          <p className="text-xs font-medium tracking-wide text-muted uppercase">
+            {resolution ? "Resolved" : "Trading closed"}
+            {resolution && contract.settledAt && (
+              <span className="num tracking-normal normal-case"> · {formatWhen(contract.settledAt)} ET</span>
+            )}
+          </p>
+          <p className="truncate text-base font-semibold">{contract.label}</p>
+        </div>
+      </div>
+
+      {resolution ? (
+        <div className="border-t border-line pt-4">
+          <p className={`flex items-center gap-2 text-2xl font-semibold tracking-tight ${tone}`}>
+            {Icon && <Icon aria-hidden className="size-6 shrink-0" strokeWidth={2.25} />}
+            <span className="truncate">{resolution.name ?? `Settled at ${formatCents(resolution.payout)}`}</span>
+          </p>
+          <p className="mt-1.5 text-sm text-muted">
+            Each {yesName} contract paid <span className="num text-ink">{formatMoney(resolution.payout)}</span>, and each{" "}
+            {noName} paid <span className="num text-ink">{formatMoney(1 - resolution.payout)}</span>.
+          </p>
+        </div>
+      ) : (
+        <p className="flex gap-2 border-t border-line pt-4 text-sm text-muted">
+          <Clock aria-hidden className="mt-0.5 size-4 shrink-0" />
+          <span>
+            Waiting for {VENUE_LABELS[event.platform]} to confirm the result
+            {event.settleTime ? <>, expected by <span className="text-ink">{formatWhen(event.settleTime)} ET</span></> : ""}.
+          </span>
+        </p>
+      )}
+
+      {winner && (
+        <p className="flex min-w-0 items-center gap-2 text-sm">
+          <span className="text-muted">Winner</span>
+          {pictured && <OutcomeImage picture={winner.image} label={winner.label} className="size-5 rounded" />}
+          <span className="truncate font-medium text-ink">{winner.label}</span>
+        </p>
+      )}
+
+      {onTrade && (
+        <button type="button" onClick={onTrade} className={secondary}>
+          Trade an open outcome
+        </button>
+      )}
+    </div>
   );
 }
 

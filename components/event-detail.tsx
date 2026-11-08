@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowDown, ArrowRight, ArrowUp, Check, ChevronDown, ReceiptText, Share } from "lucide-react";
+import { ArrowDown, ArrowRight, ArrowUp, Check, ChevronDown, CircleCheck, CircleX, ReceiptText, Share } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { GameCenter, Scoreboard, useLiveGame } from "@/components/live-game";
@@ -14,6 +14,7 @@ import { SidePill } from "@/components/side-pill";
 import { VenueBadge } from "@/components/venue-badge";
 import { useEventWatch, WatchMenu } from "@/components/watch-menu";
 import {
+  formatCents,
   formatChance,
   formatClock,
   formatCount,
@@ -23,7 +24,7 @@ import {
   formatWhen,
   formatVolume,
 } from "@/lib/markets/format";
-import { chanceOf } from "@/lib/markets/model";
+import { chanceOf, resolutionOf } from "@/lib/markets/model";
 import { poll } from "@/lib/markets/poll";
 import { VENUE_LABELS, type Contract, type ListedEvent, type LiveGame } from "@/lib/markets/types";
 import { fillPrice, round4, type Action, type Side } from "@/lib/trading/pricing";
@@ -113,8 +114,19 @@ export function EventDetail({
     return ids.map((id, slot) => ({ id, slot, label: labels.get(id) ?? selected.label }));
   }, [charted, selected.id, selected.label, labels]);
   const slotOf = new Map(lines.map((line) => [line.id, line.slot]));
+  // A resolved outcome's line ends at what it paid, not its last trade.
   const current = useMemo(
-    () => new Map(event.contracts.map((contract) => [contract.id, chanceOf(contract)])),
+    () => new Map(event.contracts.map((contract) => [contract.id, contract.settlement ?? chanceOf(contract)])),
+    [event.contracts],
+  );
+  const results = useMemo(
+    () =>
+      new Map(
+        event.contracts.flatMap((contract) => {
+          const side = resolutionOf(contract)?.side;
+          return side ? [[contract.id, side] as const] : [];
+        }),
+      ),
     [event.contracts],
   );
 
@@ -143,6 +155,8 @@ export function EventDetail({
                 eventId={event.eventId}
                 lines={lines}
                 current={current}
+                results={results}
+                closed={!event.open}
                 footer={
                   <>
                     <span className="num text-ink">{formatVolume(event.volume)}</span> total volume
@@ -253,7 +267,11 @@ function Header({
               <VenueBadge platform={event.platform} />
               <span className={`flex items-center gap-1.5 ${event.open ? "text-bid" : ""}`}>
                 <span aria-hidden className={`size-1.5 rounded-full ${event.open ? "bg-bid" : "bg-muted"}`} />
-                {event.open ? "Open" : "Closed"}
+                {event.open
+                  ? "Open"
+                  : event.contracts.some((contract) => contract.settlement != null)
+                    ? "Resolved"
+                    : "Closed"}
               </span>
               {event.closeTime && (
                 <span>
@@ -437,7 +455,7 @@ function Outcomes({
                   </button>
                   <p className="mt-0.5 text-xs text-muted">
                     <span className="num">{formatVolume(contract.volume)}</span> vol
-                    {!contract.open && " · Closed"}
+                    {!contract.open && (contract.settlement != null ? " · Resolved" : " · Closed")}
                   </p>
                 </div>
               </div>
@@ -445,20 +463,26 @@ function Outcomes({
                 <p className="num text-2xl leading-7 font-medium text-ink">{formatChance(chanceOf(contract))}</p>
                 <Change contract={contract} />
               </div>
-              <div className="col-span-2 grid grid-cols-2 gap-2 sm:col-span-1">
-                <TradeButton
-                  side="yes"
-                  price={odds(contract.yesAsk)}
-                  disabled={!contract.open || contract.yesAsk == null}
-                  onClick={() => onTrade(contract.id, "yes")}
-                />
-                <TradeButton
-                  side="no"
-                  price={odds(noPrice)}
-                  disabled={!contract.open || noPrice == null}
-                  onClick={() => onTrade(contract.id, "no")}
-                />
-              </div>
+              {!contract.open && contract.settlement != null ? (
+                <div className="col-span-2 sm:col-span-1">
+                  <ResultPill contract={contract} />
+                </div>
+              ) : (
+                <div className="col-span-2 grid grid-cols-2 gap-2 sm:col-span-1">
+                  <TradeButton
+                    side="yes"
+                    price={odds(contract.yesAsk)}
+                    disabled={!contract.open || contract.yesAsk == null}
+                    onClick={() => onTrade(contract.id, "yes")}
+                  />
+                  <TradeButton
+                    side="no"
+                    price={odds(noPrice)}
+                    disabled={!contract.open || noPrice == null}
+                    onClick={() => onTrade(contract.id, "no")}
+                  />
+                </div>
+              )}
             </li>
           );
         })}
@@ -656,7 +680,7 @@ function PositionCard({
           </button>
         </div>
       ) : (
-        <p className="mt-4 text-sm text-muted">Trading has closed. This position pays out when the market settles.</p>
+        <p className="mt-4 text-sm text-muted">{settledNote(contract, side, quantity)}</p>
       )}
     </li>
   );
@@ -757,6 +781,43 @@ function PositionStat({
 function pnlTone(value: number | null) {
   if (value == null || Math.abs(value) < 0.005) return "text-ink";
   return value > 0 ? "text-bid" : "text-ask";
+}
+
+// What a held position comes to once its market closes.
+function settledNote(contract: Contract, side: Side, quantity: number) {
+  const resolution = resolutionOf(contract);
+  if (!resolution) return "Trading has closed. This position pays out when the market settles.";
+  const each = side === "yes" ? resolution.payout : 1 - resolution.payout;
+  const outcome = resolution.name ?? `at ${formatCents(resolution.payout)}`;
+  return `Resolved ${outcome}. This position pays ${formatMoney(quantity * each)}.`;
+}
+
+// A settled outcome in the list: Won in green, Lost in red, or a scalar
+// market's price. A market with named sides shows the side that won.
+function ResultPill({ contract }: { contract: Contract }) {
+  const resolution = resolutionOf(contract)!;
+  const named = contract.sideNames != null && resolution.side != null;
+  const won = resolution.side === "yes" || named;
+  const lost = resolution.side === "no" && !named;
+  const text = named
+    ? resolution.name
+    : resolution.side === "yes"
+      ? "Won"
+      : resolution.side === "no"
+        ? "Lost"
+        : `Paid ${formatCents(resolution.payout)}`;
+  return (
+    <span
+      className={`flex h-10 w-full items-center justify-center gap-1.5 rounded-lg text-sm font-semibold ${
+        won ? "bg-bid/10 text-bid" : lost ? "bg-ask/10 text-ask" : "bg-canvas text-muted"
+      }`}
+    >
+      {won && <CircleCheck aria-hidden className="size-4 shrink-0" />}
+      {lost && <CircleX aria-hidden className="size-4 shrink-0" />}
+      <span className="truncate">{text}</span>
+      {named && <span className="sr-only"> won</span>}
+    </span>
+  );
 }
 
 function TradeButton({

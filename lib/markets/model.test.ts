@@ -9,6 +9,7 @@ import {
   parseKalshiSearch,
   parsePolymarketEvent,
   picturesOf,
+  resolutionOf,
   withPictures,
 } from "./model";
 import { isEventId, marketPath, parseBoardQuery } from "./query";
@@ -449,5 +450,101 @@ describe("board query", () => {
     expect(marketPath("kalshi", "KXHIGHNY-26OCT28")).toBe("/markets/kalshi/KXHIGHNY-26OCT28");
     expect(categoryKey("Climate and Weather")).toBe("climate");
     expect(interleave(["a"], ["b", "c"])).toEqual(["a", "b", "c"]);
+  });
+});
+
+describe("resolved markets", () => {
+  it("leads a settled Kalshi game with its winner, and says when it paid", () => {
+    const event = parseKalshiEvent({
+      event: {
+        event_ticker: "KXNFLGAME-26NOV08DENCAR",
+        title: "Denver vs Carolina",
+        category: "Sports",
+        markets: [
+          {
+            ticker: "KXNFLGAME-26NOV08DENCAR-CAR",
+            yes_sub_title: "Carolina",
+            status: "finalized",
+            result: "no",
+            last_price_dollars: "0.0100",
+            settlement_ts: "2026-11-08T21:15:32.339575Z",
+          },
+          {
+            ticker: "KXNFLGAME-26NOV08DENCAR-DEN",
+            yes_sub_title: "Denver",
+            status: "finalized",
+            result: "yes",
+            last_price_dollars: "0.9900",
+            settlement_ts: "2026-11-08T21:15:32.339575Z",
+          },
+        ],
+      },
+    })!;
+    expect(event.open).toBe(false);
+    // Not Carolina, which a 1¢ price would otherwise put first.
+    expect(event.leadId).toBe("KXNFLGAME-26NOV08DENCAR-DEN");
+    const denver = event.contracts.find((contract) => contract.id === event.leadId)!;
+    expect(denver).toMatchObject({ settlement: 1, settledAt: "2026-11-08T21:15:32.339575Z", sideNames: null });
+    expect(resolutionOf(denver)).toEqual({ side: "yes", name: "Yes", payout: 1 });
+  });
+
+  it("reads a Kalshi scalar market's settlement price", () => {
+    const event = parseKalshiEvent({
+      event: {
+        event_ticker: "KXCPI-26OCT",
+        title: "CPI in October",
+        markets: [{ ticker: "KXCPI-26OCT-T3", yes_sub_title: "Above 3%", status: "finalized", result: "", settlement_value_dollars: "0.4500" }],
+      },
+    })!;
+    expect(event.contracts[0].settlement).toBe(0.45);
+    expect(resolutionOf(event.contracts[0])).toEqual({ side: null, name: null, payout: 0.45 });
+  });
+
+  it("names the side that won a Polymarket game, and leads with the moneyline", () => {
+    const side = (description: string, long: boolean, price: string) => ({ description, long, price });
+    const event = parsePolymarketEvent({
+      event: {
+        id: 189202,
+        title: "DEN Broncos vs. CAR Panthers",
+        category: "sports",
+        closed: true,
+        markets: [
+          {
+            slug: "astatc-nfl-den-car-2026-11-08-fs-den",
+            title: "Denver Broncos scores first",
+            status: "MARKET_STATUS_RESOLVED",
+            closed: true,
+            marketSides: [side("Yes", true, "1"), side("No", false, "0")],
+          },
+          {
+            slug: "aec-nfl-den-car-2026-11-08",
+            title: "DEN Broncos vs CAR Panthers",
+            marketType: "moneyline",
+            sportsMarketTypeV2: "SPORTS_MARKET_TYPE_MONEYLINE",
+            status: "MARKET_STATUS_RESOLVED",
+            closed: true,
+            marketSides: [side("Broncos", true, "1"), side("Panthers", false, "0")],
+          },
+          {
+            slug: "asc-nfl-den-car-2026-11-08-1h-neg-10pt5",
+            title: "DEN -10.5 1H",
+            status: "MARKET_STATUS_RESOLVED",
+            closed: true,
+            marketSides: [side("-10.50", true, "0"), side("+10.50", false, "1")],
+          },
+        ],
+      },
+    })!;
+    expect(event.leadId).toBe("aec-nfl-den-car-2026-11-08");
+    const byId = new Map(event.contracts.map((contract) => [contract.id, contract]));
+    expect(resolutionOf(byId.get("aec-nfl-den-car-2026-11-08")!)).toEqual({ side: "yes", name: "Broncos", payout: 1 });
+    // The NO side won the spread: +10.5.
+    expect(resolutionOf(byId.get("asc-nfl-den-car-2026-11-08-1h-neg-10pt5")!)).toEqual({ side: "no", name: "+10.50", payout: 0 });
+    // A plain prop has no named sides.
+    expect(byId.get("astatc-nfl-den-car-2026-11-08-fs-den")?.sideNames).toBeNull();
+  });
+
+  it("has no resolution before the venue settles", () => {
+    expect(resolutionOf({ settlement: null, sideNames: null })).toBeNull();
   });
 });

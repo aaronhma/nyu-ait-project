@@ -5,7 +5,13 @@ import type { Contract, GameRef, ListedEvent, Picture, Tick } from "./types";
 type EventDraft = Pick<
   ListedEvent,
   "platform" | "eventId" | "title" | "category" | "series" | "volume" | "images" | "contracts"
-> & { openTime?: string | null; settleTime?: string | null; game?: GameRef | null };
+> & {
+  openTime?: string | null;
+  settleTime?: string | null;
+  game?: GameRef | null;
+  // The event's main market (a game's winner), led with once nothing trades.
+  mainId?: string | null;
+};
 
 // An event's pictures, apart from its prices: its artwork, and each
 // outcome's picture by contract id.
@@ -19,6 +25,20 @@ export function chanceOf({ yesBid, yesAsk, last }: Pick<Contract, "yesBid" | "ye
   if (last != null && last > 0 && last <= 1) return last;
   if (yesBid != null && yesAsk != null && yesAsk >= yesBid && yesAsk > 0) return (yesBid + yesAsk) / 2;
   return yesBid ?? yesAsk;
+}
+
+// How a settled contract resolved: the side that paid, and its name.
+// "Broncos" where the market names its sides, else Yes or No. A scalar market
+// pays a price between, with no winning side.
+export type Resolution = { side: "yes" | "no" | null; name: string | null; payout: number };
+
+export function resolutionOf(contract: Pick<Contract, "settlement" | "sideNames">): Resolution | null {
+  const payout = contract.settlement;
+  if (payout == null) return null;
+  const side = payout >= 1 ? "yes" : payout <= 0 ? "no" : null;
+  if (!side) return { side, name: null, payout };
+  const name = contract.sideNames ? contract.sideNames[side === "yes" ? 0 : 1] : side === "yes" ? "Yes" : "No";
+  return { side, name, payout };
 }
 
 export function categoryKey(raw: string | null | undefined): ListedEvent["categoryKey"] {
@@ -113,8 +133,15 @@ function summarize(draft: EventDraft): ListedEvent | null {
   const pool = open.length > 0 ? open : draft.contracts;
   const ranked = byChance(pool);
   // The likeliest outcome, unless it is a near-certain rung on a ladder
-  // ("$X or above"), which hides the price people trade.
-  const lead = ranked.find((contract) => (chanceOf(contract) ?? 1) < 0.97) ?? ranked[0];
+  // ("$X or above"), which hides the price people trade. Once trading is over,
+  // every price is near certain: the event leads with its main market (a
+  // game's winner), else the outcome that won.
+  const lead =
+    open.length === 0
+      ? (draft.contracts.find((contract) => contract.id === draft.mainId) ??
+        ranked.find((contract) => contract.settlement === 1) ??
+        ranked[0])
+      : (ranked.find((contract) => (chanceOf(contract) ?? 1) < 0.97) ?? ranked[0]);
   const summed = pool.reduce((total, contract) => total + (contract.volume ?? 0), 0);
 
   return {
@@ -189,7 +216,11 @@ function kalshiContract(value: unknown): Contract | null {
   if (!id || isCombo(id)) return null;
   const result = (str(market.result) ?? "").toLowerCase();
   const status = (str(market.status) ?? "").toLowerCase();
-  const settled = result === "yes" || result === "no";
+  // A scalar market settles at a price between, with no yes or no.
+  const scalar = !["yes", "no"].includes(result) && ["settled", "finalized"].includes(status)
+    ? price(market.settlement_value_dollars)
+    : null;
+  const settled = result === "yes" || result === "no" || scalar != null;
 
   return {
     id,
@@ -202,7 +233,9 @@ function kalshiContract(value: unknown): Contract | null {
     openInterest: num(market.open_interest_fp) ?? num(market.open_interest),
     closeTime: str(market.close_time) ?? str(market.close_ts),
     open: !settled && ["", "active", "open", "initialized"].includes(status),
-    settlement: result === "yes" ? 1 : result === "no" ? 0 : null,
+    settlement: result === "yes" ? 1 : result === "no" ? 0 : scalar,
+    settledAt: settled ? str(market.settlement_ts) : null,
+    sideNames: null,
     ticks: kalshiTicks(market.price_ranges),
     rules: joinRules(str(market.rules_primary), str(market.rules_secondary)),
     image: picture(market.image_url_light_mode, market.image_url_dark_mode),
@@ -254,7 +287,16 @@ function polymarketEvent(value: unknown) {
     openTime: str(event.createdAt) ?? str(event.startDate),
     settleTime: str(event.endDate),
     game: polymarketGameRef(event, eventId),
+    mainId: polymarketMainId(event),
   });
+}
+
+// A game's moneyline: who wins.
+function polymarketMainId(event: Record<string, unknown>) {
+  const main = asArray(event.markets)
+    .map(asRecord)
+    .find((market) => market && (str(market.marketType) === "moneyline" || /MONEYLINE/.test(str(market.sportsMarketTypeV2) ?? "")));
+  return main ? (str(main.slug) ?? numericId(main.id)) : null;
 }
 
 function polymarketContract(value: unknown, eventTitle: string): Contract | null {
@@ -280,6 +322,9 @@ function polymarketContract(value: unknown, eventTitle: string): Contract | null
     closeTime: str(market.endDate) ?? str(market.gameStartTime),
     open: !closed && market.active !== false,
     settlement: status.includes("RESOLVED") ? polymarketYesPrice(market) : null,
+    // Polymarket says when trading ended, not when it paid.
+    settledAt: null,
+    sideNames: polymarketSideNames(market),
     ticks: [{ start: 0, end: 1, step: tickSize(market.orderPriceMinTickSize) }],
     rules: str(market.description),
     // A game's market has no picture of its own, but its YES side is a team.
@@ -340,6 +385,15 @@ function polymarketLabel(market: Record<string, unknown>, eventTitle: string) {
     .find(Boolean);
   if (description && description.toLowerCase() !== "yes") return description;
   return title || str(market.question) || "Yes";
+}
+
+// "Broncos" and "Panthers" for a game's winner; null for a plain yes or no.
+function polymarketSideNames(market: Record<string, unknown>): [string, string] | null {
+  const sides = asArray(market.marketSides).map(asRecord);
+  const yes = str(sides.find((side) => side?.long === true)?.description);
+  const no = str(sides.find((side) => side?.long === false)?.description);
+  if (!yes || !no || [yes, no].some((name) => /^(yes|no)$/i.test(name))) return null;
+  return [yes, no];
 }
 
 function longSides(market: Record<string, unknown>) {

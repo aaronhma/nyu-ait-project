@@ -67,6 +67,11 @@ export type Contract = {
   open: boolean;
   // What one YES contract paid once the market resolved (usually 1 or 0).
   settlement: number | null;
+  // When the venue paid out, where it says.
+  settledAt: string | null;
+  // The YES and NO sides' own names, where a market pits two of them against
+  // each other ("Broncos" and "Panthers"). Null where NO just means "not this".
+  sideNames: [string, string] | null;
   ticks: Tick[];
   // How the venue says this contract settles.
   rules: string | null;
@@ -145,8 +150,13 @@ export type LiveTeam = {
   note: string | null;
 };
 
-// One row of the line score: a quarter, period, half, set or map.
-export type LivePeriod = { label: string; scores: [number | null, number | null] };
+// One row of the line score: a quarter, period, half, set or map. A tennis
+// set decided by a tiebreak carries its points.
+export type LivePeriod = {
+  label: string;
+  scores: [number | null, number | null];
+  tiebreak?: [number | null, number | null];
+};
 
 // Teams are in the venue's display order: the visitors first for US leagues
 // ("HOU at LAC"), the home side first elsewhere ("Fiorentina vs Juventus").
@@ -163,6 +173,9 @@ export type LiveScore = {
   // "3rd & 5 · LAC 40", "Under review".
   situation: string | null;
   periods: LivePeriod[];
+  // Tennis: the game in play's points, "15" and "40", "AD" and "40", or a
+  // tiebreak's count. Null between games and in other sports.
+  points: [string, string] | null;
   lastPlay: string | null;
   // The venue flags its data feed as running behind.
   delayed: boolean;

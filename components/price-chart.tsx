@@ -14,6 +14,7 @@ import {
   type Time,
   type UTCTimestamp,
 } from "lightweight-charts";
+import { Check, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { formatChance } from "@/lib/markets/format";
 import {
@@ -46,12 +47,14 @@ const LABEL_GAP = 40;
 const MAX_BARS = 600;
 
 type Hover = { time: number; values: Map<string, number> } | null;
-type End = { id: string; x: number; y: number };
+// `y` is the label's place, pushed apart from the others; `lineY` is where the line really ends.
+type End = { id: string; x: number; y: number; lineY: number };
 type Grid = { times: number[]; step: number };
 type Item = ISeriesApi<"Line"> | ISeriesApi<"Area">;
 
 // YES price over time for up to four outcomes. Each line ends in a label with
-// its name and live chance; the legend above shows values at the crosshair.
+// its name and live chance; the legend above shows values at the crosshair. A
+// resolved outcome's line ends at what it paid, marked with a check or a cross.
 //
 // The chart library spaces points evenly by count, not by time. So every line
 // is resampled onto one even time grid, from its first price to now: the
@@ -62,12 +65,19 @@ export function PriceChart({
   lines,
   current,
   footer,
+  results = NO_RESULTS,
+  closed = false,
 }: {
   platform: Platform;
   eventId: string;
   lines: ChartLine[];
-  // Live chances, so the lines end where the rest of the page says.
+  // Live chances, so the lines end where the rest of the page says. A resolved
+  // outcome's is what it paid.
   current: Map<string, number | null>;
+  // Which side each resolved outcome paid.
+  results?: Map<string, "yes" | "no">;
+  // Trading is over, so the chart opens on the market's whole history.
+  closed?: boolean;
   // Shown left of the range tabs, under the chart.
   footer?: ReactNode;
 }) {
@@ -79,7 +89,11 @@ export function PriceChart({
   const lastValue = useRef(new Map<string, number>());
   const currentRef = useRef(current);
   currentRef.current = current;
-  const [range, setRange] = useState<HistoryRange>("1D");
+  // Every charted line has resolved: the chart ends where trading did.
+  const settled = lines.length > 0 && lines.every((line) => results.has(line.id));
+  const settledRef = useRef(settled);
+  settledRef.current = settled;
+  const [range, setRange] = useState<HistoryRange>(closed ? "ALL" : "1D");
   const [history, setHistory] = useState<ContractHistory[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [hover, setHover] = useState<Hover>(null);
@@ -104,7 +118,7 @@ export function PriceChart({
     const placed: End[] = [];
     for (const [id, value] of lastValue.current) {
       const y = series.current.get(id)?.priceToCoordinate(value);
-      if (x != null && y != null) placed.push({ id, x, y });
+      if (x != null && y != null) placed.push({ id, x, y, lineY: y });
     }
     placed.sort((left, right) => left.y - right.y);
     for (let index = 1; index < placed.length; index += 1) {
@@ -266,14 +280,22 @@ export function PriceChart({
   useEffect(() => {
     if (!chart.current || !history) return;
     const now = Math.floor(Date.now() / 1000);
-    const tracks = lines.map((line) => {
-      const points = dedupe(history.find((item) => item.contractId === line.id)?.points ?? []);
-      // History stops at the last trade. Carry the line to now at the live price.
-      const live = currentRef.current.get(line.id);
+    const sources = lines.map((line) => ({
+      id: line.id,
+      points: dedupe(history.find((item) => item.contractId === line.id)?.points ?? []),
+    }));
+    // A resolved chart ends at its last trade rather than running flat to now.
+    const lastTrade = Math.max(...sources.flatMap((source) => source.points.slice(-1).map((point) => point.t)));
+    const end = settledRef.current && Number.isFinite(lastTrade) ? lastTrade : now;
+    const tracks = sources.map(({ id, points }) => {
+      // History stops at the last trade. Carry the line to the end at the live
+      // price, or at what a resolved outcome paid.
+      const live = currentRef.current.get(id);
       const tail = points.at(-1);
-      if (tail && now > tail.t) points.push({ t: now, p: live ?? tail.p });
+      if (tail && end > tail.t) points.push({ t: end, p: live ?? tail.p });
+      else if (tail && live != null && results.has(id)) points[points.length - 1] = { t: tail.t, p: live };
       if (!tail && range === "LIVE" && live != null) points.push({ t: now - LIVE_SECONDS, p: live }, { t: now, p: live });
-      return { id: line.id, points };
+      return { id, points };
     });
 
     const firsts = tracks.flatMap((track) => (track.points[0] ? [track.points[0].t] : []));
@@ -285,7 +307,7 @@ export function PriceChart({
     }
 
     const start = range === "LIVE" ? now - LIVE_SECONDS : Math.min(...firsts);
-    const next = makeGrid(start, now);
+    const next = makeGrid(Math.min(start, end), end);
     grid.current = next;
     for (const track of tracks) {
       const values = sample(track.points, next.times, range === "LIVE");
@@ -301,14 +323,15 @@ export function PriceChart({
     }
     layout.current.fit();
     layout.current.placeEnds();
-  }, [history, lines, range]);
+  }, [history, lines, range, results]);
 
   // Between refetches, live prices keep the right edge at now. Live mode
   // refetches every two seconds, so it skips this.
   useEffect(() => {
     const now = Math.floor(Date.now() / 1000);
     const liveGrid = grid.current;
-    if (range === "LIVE" || !liveGrid || series.current.size === 0) return;
+    // Nothing moves once every line has resolved.
+    if (range === "LIVE" || !liveGrid || series.current.size === 0 || settledRef.current) return;
     const lastTime = liveGrid.times.at(-1)!;
     const added: number[] = [];
     for (let time = lastTime + liveGrid.step; time <= now && added.length < 50; time += liveGrid.step) {
@@ -349,7 +372,29 @@ export function PriceChart({
       </div>
 
       <div className="relative mt-3 h-72 sm:h-96">
-        <div ref={box} className="absolute inset-0" />
+        {/* The library stacks its canvases at z-index 1 and 2. Isolated, they
+            stay under the end labels and result marks drawn over them. */}
+        <div ref={box} className="absolute inset-0 isolate" />
+        {!empty &&
+          ends.map((end) => {
+            const line = labelOf.get(end.id);
+            const result = results.get(end.id);
+            if (!line || !result) return null;
+            // A solid dot in the line's color with a white mark, as Kalshi and
+            // Polymarket mark a result. White reads on every series color in
+            // both themes.
+            const Mark = result === "yes" ? Check : X;
+            return (
+              <span
+                key={`${end.id}-mark`}
+                aria-hidden
+                className="pointer-events-none absolute grid size-5 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full ring-2 ring-canvas"
+                style={{ left: end.x, top: end.lineY, background: `var(${SERIES_VARS[line.slot]})` }}
+              >
+                <Mark className="size-3 text-white" strokeWidth={3.5} />
+              </span>
+            );
+          })}
         {!empty &&
           ends.map((end) => {
             const line = labelOf.get(end.id);
@@ -359,7 +404,8 @@ export function PriceChart({
                 key={end.id}
                 aria-hidden
                 className="pointer-events-none absolute -translate-y-1/2 leading-none"
-                style={{ left: end.x + 10, top: end.y }}
+                // Clear of the result mark, where there is one.
+                style={{ left: end.x + (results.has(end.id) ? 16 : 10), top: end.y }}
               >
                 <p className="max-w-28 truncate text-[0.6875rem] text-muted">{line.label}</p>
                 <p className="num mt-0.5 text-xl font-medium text-ink">
@@ -402,6 +448,8 @@ export function PriceChart({
     </div>
   );
 }
+
+const NO_RESULTS = new Map<string, "yes" | "no">();
 
 // Evenly spaced times ending exactly at `end`, at most MAX_BARS of them.
 function makeGrid(start: number, end: number): Grid {
