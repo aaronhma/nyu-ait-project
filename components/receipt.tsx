@@ -128,7 +128,7 @@ export function Receipt({
     const readable = await picturesReadable(node);
     if (!readable) flushSync(() => setPlain(true));
     try {
-      // Loaded on first use, so pages pay for it only when someone copies.
+      // Loaded on first use, so pages use it only when someone copies.
       const { toBlob } = await import("html-to-image");
       const blob = await toBlob(node, {
         pixelRatio: 2,

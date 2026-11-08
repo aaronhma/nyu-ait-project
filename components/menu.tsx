@@ -1,6 +1,7 @@
 "use client";
 
 import { Check, ChevronRight, type LucideIcon } from "lucide-react";
+import Link from "next/link";
 import {
   createContext,
   useContext,
@@ -23,7 +24,12 @@ type MenuState = {
 
 const MenuContext = createContext<MenuState | null>(null);
 
-const panelClass = "rounded-md border border-line bg-paper p-1 shadow-lg";
+// On phones a menu can be taller than the window, like the account menu on a
+// phone turned sideways. It can't scroll off with the page when it's in the
+// sticky nav bar, so it scrolls itself. Only there, since scrolling would clip
+// a submenu opened beside it.
+const panelClass =
+  "rounded-md border border-line bg-paper p-1 shadow-lg menu-inline:max-h-[calc(100dvh-var(--nav-height)-0.5rem)] menu-inline:overflow-y-auto menu-inline:overscroll-contain";
 const itemClass =
   "flex w-full items-center gap-3 rounded-sm px-3 py-2 text-left text-sm text-ink hover:bg-canvas focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
 const iconClass = "size-4 shrink-0 text-muted";
@@ -33,7 +39,7 @@ const iconClass = "size-4 shrink-0 text-muted";
 // of <body>, so nothing layered over the trigger (like the outcome rows on a
 // market card) can cover it either. It opens below the trigger, or above when
 // there is no room below, follows the trigger as the page scrolls, and closes
-// once the trigger scrolls out of view.
+// once the trigger scrolls out of view or under the nav bar.
 export function Menu({
   label,
   trigger,
@@ -62,7 +68,9 @@ export function Menu({
     if (!open) return;
     const trigger = triggerRef.current;
     // Focusing must not scroll: a floating menu would read that as the page moving.
-    menuRef.current?.querySelector<HTMLElement>("[role^='menuitem']")?.focus({ preventScroll: true });
+    [...(menuRef.current?.querySelectorAll<HTMLElement>("[role^='menuitem']") ?? [])]
+      .find(isShown)
+      ?.focus({ preventScroll: true });
 
     function onPointerDown(event: PointerEvent) {
       const target = event.target as Node;
@@ -93,14 +101,16 @@ export function Menu({
       const button = triggerRef.current?.getBoundingClientRect();
       const panel = menuRef.current?.getBoundingClientRect();
       if (!button || !panel) return;
-      if (button.bottom < 0 || button.top > window.innerHeight) {
+      // The sticky nav bar covers the top of the window: the page's scroll padding.
+      const covered = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
+      if (button.bottom < covered || button.top > window.innerHeight) {
         setOpen(false);
         return;
       }
       const right = document.documentElement.clientWidth - button.right;
       const fitsBelow = button.bottom + 8 + panel.height <= window.innerHeight - 8;
       setPlacement(
-        fitsBelow || button.top < panel.height + 16
+        fitsBelow || button.top - covered < panel.height + 16
           ? { position: "fixed", right, top: button.bottom + 8, marginTop: 0 }
           : { position: "fixed", right, bottom: window.innerHeight - button.top + 8, marginTop: 0 },
       );
@@ -200,10 +210,43 @@ export function MenuItem({
   );
 }
 
+// An item that goes to another page. Following it closes the menu. The page
+// that's open is marked, with its icon in the accent color.
+export function MenuLink({
+  icon: Icon,
+  href,
+  current = false,
+  className = "",
+  children,
+}: {
+  icon: LucideIcon;
+  href: string;
+  current?: boolean;
+  className?: string;
+  children: ReactNode;
+}) {
+  const menu = useContext(MenuContext);
+  const hover = useHoverSubmenu(null);
+
+  return (
+    <Link
+      href={href}
+      role="menuitem"
+      aria-current={current ? "page" : undefined}
+      className={`${itemClass} ${current ? "font-medium" : ""} ${className}`}
+      {...hover}
+      onClick={() => menu?.close()}
+    >
+      <Icon className={current ? "size-4 shrink-0 text-accent" : iconClass} />
+      {children}
+    </Link>
+  );
+}
+
 // An item that opens a submenu on hover, click, Enter, Space, or ArrowRight.
 // It opens to the right of the menu, or the left when the right would run off
-// the screen. On phones the choices open in place, under the item, so the items
-// below stay reachable. A second click, ArrowLeft, or Escape closes it.
+// the screen. On phones, either way up, the choices open in place, under the
+// item, so the items below stay reachable. A second click, ArrowLeft, or Escape closes it.
 export function SubMenu({ icon: Icon, label, children }: { icon: LucideIcon; label: string; children: ReactNode }) {
   const menu = useContext(MenuContext);
   const id = useId();
@@ -278,7 +321,7 @@ export function SubMenu({ icon: Icon, label, children }: { icon: LucideIcon; lab
       >
         <Icon className={iconClass} />
         {label}
-        <ChevronRight className={`ml-auto max-sm:group-aria-expanded:rotate-90 ${iconClass}`} />
+        <ChevronRight className={`ml-auto menu-inline:group-aria-expanded:rotate-90 ${iconClass}`} />
       </button>
       {open && (
         <div
@@ -286,8 +329,8 @@ export function SubMenu({ icon: Icon, label, children }: { icon: LucideIcon; lab
           id={id}
           role="menu"
           aria-label={label}
-          className={`max-sm:pl-3 sm:absolute sm:-top-1 sm:z-10 sm:w-44 sm:rounded-md sm:border sm:border-line sm:bg-paper sm:p-1 sm:shadow-lg ${
-            side === "right" ? "sm:left-full sm:ml-2" : "sm:right-full sm:mr-2"
+          className={`menu-inline:pl-3 menu-beside:absolute menu-beside:-top-1 menu-beside:z-10 menu-beside:w-44 menu-beside:rounded-md menu-beside:border menu-beside:border-line menu-beside:bg-paper menu-beside:p-1 menu-beside:shadow-lg ${
+            side === "right" ? "menu-beside:left-full menu-beside:ml-2" : "menu-beside:right-full menu-beside:mr-2"
           }`}
           onKeyDown={(event) => {
             // Keys pressed in here belong to the submenu, not the menu around it.
@@ -359,8 +402,13 @@ export function MenuCheckboxItem({
   );
 }
 
-export function MenuSeparator() {
-  return <div role="separator" className="my-1 h-px bg-line" />;
+export function MenuSeparator({ className = "" }: { className?: string }) {
+  return <div role="separator" className={`my-1 h-px bg-line ${className}`} />;
+}
+
+// Items can be hidden at some screen sizes, and a hidden item can't take focus.
+function isShown(item: HTMLElement) {
+  return item.getClientRects().length > 0;
 }
 
 // Pointing at an item opens its submenu, or closes the open one for a plain
@@ -390,7 +438,7 @@ function moveFocus(event: React.KeyboardEvent<HTMLElement>) {
   event.preventDefault();
   const menu = event.currentTarget;
   const items = [...menu.querySelectorAll<HTMLElement>("[role^='menuitem']")].filter(
-    (item) => item.closest("[role='menu']") === menu,
+    (item) => item.closest("[role='menu']") === menu && isShown(item),
   );
   const index = items.indexOf(document.activeElement as HTMLElement);
   const step = event.key === "ArrowDown" ? 1 : -1;

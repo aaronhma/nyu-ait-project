@@ -2,6 +2,20 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* Menus on narrow or short windows (phones, either way up) open their
+   submenus in place, under the item, and scroll when taller than the window.
+   Elsewhere submenus open beside the menu. */
+@custom-variant menu-inline {
+  @media (width < 40rem), (height < 30rem) {
+    @slot;
+  }
+}
+@custom-variant menu-beside {
+  @media (width >= 40rem) and (height >= 30rem) {
+    @slot;
+  }
+}
+
 @theme {
   --color-canvas: #e7eef2;
   --color-paper: #f7fafb;
@@ -45,6 +59,10 @@
 }
 
 html {
+  /* The sticky nav bar's height: py-3 around the size-9 account button, plus
+     its bottom border. Anything scrolled into view lands below it. */
+  --nav-height: calc(3.75rem + 1px);
+  scroll-padding-top: var(--nav-height);
   background: var(--color-canvas);
   color: var(--color-ink);
 }

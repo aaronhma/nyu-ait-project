@@ -168,7 +168,7 @@ export function EventDetail({
         </div>
 
         <div ref={ticket} className="scroll-mt-4 lg:col-start-2 lg:row-span-2 lg:row-start-1">
-          <div className="lg:sticky lg:top-6">
+          <div className="lg:sticky lg:top-[calc(var(--nav-height)+1.5rem)]">
             <OrderTicket
               event={event}
               signedIn={signedIn}

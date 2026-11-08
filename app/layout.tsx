@@ -49,7 +49,7 @@ export default async function RootLayout({
       <body className="flex min-h-full flex-col overflow-x-clip bg-canvas font-sans text-ink antialiased">
         <a
           href="#content"
-          className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-10 focus:rounded-md focus:bg-paper focus:px-3 focus:py-2"
+          className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-40 focus:rounded-md focus:bg-paper focus:px-3 focus:py-2"
         >
           Skip to content
         </a>

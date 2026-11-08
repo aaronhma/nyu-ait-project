@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronDown, Minus, Plus } from "lucide-react";
+import { ArrowLeft, ChevronDown, Minus, Plus } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -226,7 +226,16 @@ export function OrderTicket({
           >
             {busy ? "Placing order…" : "Place paper order"}
           </button>
-          <button type="button" disabled={busy} className={secondary} onClick={() => setReview(null)}>
+          <button
+            type="button"
+            disabled={busy}
+            className={`group flex items-center justify-center gap-2 ${secondary}`}
+            onClick={() => setReview(null)}
+          >
+            <ArrowLeft
+              aria-hidden
+              className="size-4 shrink-0 transition-transform group-hover:-translate-x-0.5 motion-reduce:transition-none"
+            />
             Back
           </button>
         </div>

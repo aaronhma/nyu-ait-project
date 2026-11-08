@@ -12,9 +12,11 @@ import {
   Sun,
   type LucideIcon,
 } from "lucide-react";
+import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { logout } from "@/app/auth/actions";
-import { Menu, MenuItem, MenuRadioItem, MenuSeparator, SubMenu } from "@/components/menu";
+import { APP_LINKS, isCurrentPage } from "@/components/app-links";
+import { Menu, MenuItem, MenuLink, MenuRadioItem, MenuSeparator, SubMenu } from "@/components/menu";
 import { useOddsFormat } from "@/components/odds";
 import type { OddsFormat } from "@/lib/markets/format";
 import { forgetPendingEmail } from "@/lib/pending-email";
@@ -34,6 +36,7 @@ const THEME_CHOICES: [ThemeChoice, string, LucideIcon][] = [
 
 export function AccountMenu({ name }: { name: string | null }) {
   const signedIn = name != null;
+  const pathname = usePathname();
 
   // Signed in, so any pending sign-in link is done.
   useEffect(() => {
@@ -50,6 +53,23 @@ export function AccountMenu({ name }: { name: string | null }) {
           : "rounded-md border border-line text-ink focus-visible:outline-accent"
       }`}
     >
+      {/* The pages the nav bar leaves out on small screens. Markets stays there. */}
+      {signedIn && (
+        <>
+          {APP_LINKS.filter(({ href }) => href !== "/markets").map(({ href, label, icon }) => (
+            <MenuLink
+              key={href}
+              href={href}
+              icon={icon}
+              current={isCurrentPage(href, pathname)}
+              className="lg:hidden"
+            >
+              {label}
+            </MenuLink>
+          ))}
+          <MenuSeparator className="lg:hidden" />
+        </>
+      )}
       <SubMenu icon={SlidersHorizontal} label="Odds format">
         <OddsChoices />
       </SubMenu>

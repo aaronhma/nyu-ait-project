@@ -32,10 +32,15 @@ export async function GET(request: Request) {
 
   if (!error) {
     cookieStore.set(AUTH_NEXT_COOKIE, "", { path: "/", maxAge: 0 });
-    return NextResponse.redirect(new URL(next, url.origin));
+    return redirectTo(next);
   }
 
-  const login = new URL("/login", url.origin);
-  login.searchParams.set("error", error.message);
-  return NextResponse.redirect(login);
+  return redirectTo(`/login?${new URLSearchParams({ error: error.message })}`);
+}
+
+// A relative Location keeps the browser on the host it used. Behind Render's
+// proxy, request.url reads https://localhost:<PORT>, so absolute URLs built
+// from it send users to localhost.
+function redirectTo(path: string) {
+  return new NextResponse(null, { status: 307, headers: { Location: path } });
 }
