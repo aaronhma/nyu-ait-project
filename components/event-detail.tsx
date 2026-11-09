@@ -3,6 +3,8 @@
 import { ArrowDown, ArrowRight, ArrowUp, Check, ChevronDown, CircleCheck, CircleX, ReceiptText, Share } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { EventHistory } from "@/components/event-history";
+import { HeldBadge, heldLabel } from "@/components/held";
 import { GameCenter, Scoreboard, useLiveGame } from "@/components/live-game";
 import { anyPictured, EventImage, OutcomeImage } from "@/components/market-image";
 import { useOdds } from "@/components/odds";
@@ -28,12 +30,15 @@ import { chanceOf, resolutionOf } from "@/lib/markets/model";
 import { poll } from "@/lib/markets/poll";
 import { VENUE_LABELS, type Contract, type ListedEvent, type LiveGame } from "@/lib/markets/types";
 import { fillPrice, round4, type Action, type Side } from "@/lib/trading/pricing";
-import type { TradingContext } from "@/lib/trading/portfolio";
+import type { HistoryRow, TradingContext } from "@/lib/trading/portfolio";
 import type { EventWatch } from "@/lib/watchlists/store";
 
 const ring = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
 const MAX_LINES = 4;
 const FIRST_ROWS = 8;
+// How the header shrinks and grows back as it pins under the nav bar.
+const MORPH_MS = 300;
+const morph = "duration-300 ease-out motion-reduce:transition-none";
 
 export function EventDetail({
   initial,
@@ -41,6 +46,7 @@ export function EventDetail({
   signedIn,
   trading,
   watchInitial,
+  history = [],
   initialOutcome = null,
   initialSide = null,
   initialGame = null,
@@ -51,6 +57,8 @@ export function EventDetail({
   trading: TradingContext | null;
   // Null for visitors, who have no watchlists.
   watchInitial: EventWatch | null;
+  // The signed-in user's orders and payouts in this event, newest first.
+  history?: HistoryRow[];
   // From a market card: the outcome and side to load into the ticket.
   initialOutcome?: string | null;
   initialSide?: Side | null;
@@ -140,11 +148,14 @@ export function EventDetail({
   }
 
   return (
-    <article>
-      <Header event={event} at={at} stale={stale} watch={watchInitial ? watch : null} selected={selected} />
+    // On wide screens the ticket has a rail of its own on the right, the height
+    // of the page, and the header pins over the left column only. Phones keep
+    // the ticket between the price and the order book, in reading order too.
+    <article className="relative">
+      <div className="min-w-0 lg:mr-[calc(22rem+2.5rem)] xl:mr-[calc(22rem+4rem)]">
+        <Header event={event} at={at} stale={stale} watch={watchInitial ? watch : null} selected={selected} />
 
-      <div className="mt-8 grid gap-x-10 gap-y-12 lg:grid-cols-[minmax(0,1fr)_22rem] xl:gap-x-16">
-        <div className="min-w-0 space-y-12">
+        <div className="mt-8 space-y-12">
           {live.game && <Scoreboard game={live.game} stale={live.stale} />}
 
           <section aria-label="Price">
@@ -182,14 +193,20 @@ export function EventDetail({
               selectedId={selected.id}
               slotOf={slotOf}
               pictured={pictured}
+              holdings={trading?.holdings ?? []}
               onSelect={setSelectedId}
               onTrade={(contractId, side) => load(contractId, side, null)}
             />
           )}
         </div>
 
-        <div ref={ticket} className="scroll-mt-4 lg:col-start-2 lg:row-span-2 lg:row-start-1">
-          <div className="lg:sticky lg:top-[calc(var(--nav-height)+1.5rem)]">
+        {/* Positioned against the article, not this column, so it spans the page.
+            On phones it scrolls in below the pinned header. */}
+        <div
+          ref={ticket}
+          className="mt-12 scroll-mt-[calc(var(--event-bar-height)+1rem)] lg:absolute lg:inset-y-0 lg:right-0 lg:mt-0 lg:w-[22rem]"
+        >
+          <div className="lg:sticky lg:top-[calc(var(--nav-height)+0.75rem)]">
             <OrderTicket
               event={event}
               signedIn={signedIn}
@@ -201,7 +218,7 @@ export function EventDetail({
           </div>
         </div>
 
-        <div className="min-w-0 space-y-12">
+        <div className="mt-12 space-y-12">
           {live.game && <GameCenter game={live.game} platform={event.platform} at={live.at} />}
           <OrderBook
             platform={event.platform}
@@ -211,6 +228,7 @@ export function EventDetail({
             last={selected.last}
             onPick={(pick: BookPick) => load(selected.id, pick.side, pick.limit)}
           />
+          {history.length > 0 && <EventHistory event={event} rows={history} />}
           <About event={event} contract={selected} multi={multi} />
         </div>
       </div>
@@ -236,68 +254,164 @@ function Header({
   watch: ReturnType<typeof useEventWatch> | null;
   selected: Contract;
 }) {
+  const { header, panel, compact, room } = useCompactHeader();
+  // Rows that fold away as the header shrinks. The negative margin and padding
+  // leave room for the breadcrumb link's focus ring inside the clipped row.
+  const fold = `grid transition-[grid-template-rows,opacity,margin] ${morph} ${
+    compact ? "grid-rows-[0fr] opacity-0" : "grid-rows-[1fr]"
+  }`;
+
   return (
-    <header className="flex flex-wrap items-start justify-between gap-x-8 gap-y-4">
-      <div className="min-w-0 max-w-4xl">
-        <nav
-          aria-label="Breadcrumb"
-          className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-medium tracking-wider text-muted uppercase"
-        >
-          <Link href="/markets" className={`rounded-sm hover:text-ink ${ring}`}>
-            Markets
-          </Link>
-          <span aria-hidden className="text-line">
-            /
-          </span>
-          <span>{event.category}</span>
-          {event.series && (
-            <>
-              <span aria-hidden className="text-line">
-                /
-              </span>
-              <span className="num normal-case tracking-normal">{event.series}</span>
-            </>
-          )}
-        </nav>
-        <div className="mt-3 flex items-start gap-4 sm:gap-5">
-          <EventImage event={event} className="size-16 rounded-xl sm:size-20" />
-          <div className="min-w-0">
-            <h1 className="text-3xl font-semibold tracking-tight text-balance sm:text-4xl">{event.title}</h1>
-            <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-muted">
-              <VenueBadge platform={event.platform} />
-              <span className={`flex items-center gap-1.5 ${event.open ? "text-bid" : ""}`}>
-                <span aria-hidden className={`size-1.5 rounded-full ${event.open ? "bg-bid" : "bg-muted"}`} />
-                {event.open
-                  ? "Open"
-                  : event.contracts.some((contract) => contract.settlement != null)
-                    ? "Resolved"
-                    : "Closed"}
-              </span>
-              {event.closeTime && (
-                <span>
-                  Closes <span className="text-ink">{formatWhen(event.closeTime)} ET</span>
+    <header
+      ref={header}
+      // While shrunk it keeps its full height in the layout, so only the bar
+      // takes the pointer and the page shows through below it. Its backdrop
+      // runs to the window's edges on phones, and spans the left column beside
+      // the ticket's rail.
+      style={room == null ? undefined : { minHeight: room }}
+      className="pointer-events-none sticky top-[var(--nav-height)] z-20"
+    >
+      <div
+        ref={panel}
+        className={`pointer-events-auto relative flex justify-between transition-[padding,gap] ${morph} before:absolute before:-inset-x-4 before:inset-y-0 before:-z-10 before:border-b sm:before:-inset-x-6 lg:before:inset-x-0 before:bg-canvas before:transition-[border-color] before:duration-300 motion-reduce:before:transition-none ${
+          compact
+            ? "items-center gap-x-4 py-3 before:border-line"
+            : "flex-wrap items-start gap-x-8 gap-y-4 before:border-transparent"
+        }`}
+      >
+        <div className="min-w-0 max-w-4xl grow">
+          <div inert={compact} className={`${fold} ${compact ? "" : "-mt-1"}`}>
+            <div className="-mx-1 min-h-0 overflow-hidden px-1">
+              <nav
+                aria-label="Breadcrumb"
+                className="flex flex-wrap items-center gap-x-2 gap-y-1 pt-1 pb-3 text-xs font-medium tracking-wider text-muted uppercase"
+              >
+                <Link href="/markets" className={`rounded-sm hover:text-ink ${ring}`}>
+                  Markets
+                </Link>
+                <span aria-hidden className="text-line">
+                  /
                 </span>
-              )}
-              <span className="flex items-center gap-1.5">
-                <span
-                  aria-hidden
-                  className={`size-1.5 rounded-full ${stale ? "bg-ask" : "bg-bid motion-safe:animate-pulse"}`}
-                />
-                {stale ? "Refresh failed, retrying" : "Live"} <span className="num">{formatClock(at)}</span>
-              </span>
+                <span>{event.category}</span>
+                {event.series && (
+                  <>
+                    <span aria-hidden className="text-line">
+                      /
+                    </span>
+                    <span className="num normal-case tracking-normal">{event.series}</span>
+                  </>
+                )}
+              </nav>
+            </div>
+          </div>
+          <div className={`flex items-start transition-[gap] ${morph} ${compact ? "gap-3" : "gap-4 sm:gap-5"}`}>
+            <EventImage
+              event={event}
+              className={`transition-[width,height,border-radius] ${morph} ${
+                compact ? "size-10 rounded-lg" : "size-16 rounded-xl sm:size-20"
+              }`}
+            />
+            <div className="min-w-0">
+              {/* Shrunk, its line is as tall as the picture beside it, so the two center. */}
+              <h1
+                className={`font-semibold tracking-tight transition-[font-size,line-height] ${morph} ${
+                  compact ? "truncate text-lg leading-10" : "text-3xl text-balance sm:text-4xl"
+                }`}
+              >
+                {event.title}
+              </h1>
+              <div inert={compact} className={fold}>
+                <div className="min-h-0 overflow-hidden">
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-3 text-sm text-muted">
+                    <VenueBadge platform={event.platform} />
+                    <span className={`flex items-center gap-1.5 ${event.open ? "text-bid" : ""}`}>
+                      <span aria-hidden className={`size-1.5 rounded-full ${event.open ? "bg-bid" : "bg-muted"}`} />
+                      {event.open
+                        ? "Open"
+                        : event.contracts.some((contract) => contract.settlement != null)
+                          ? "Resolved"
+                          : "Closed"}
+                    </span>
+                    {event.closeTime && (
+                      <span>
+                        Closes <span className="text-ink">{formatWhen(event.closeTime)} ET</span>
+                      </span>
+                    )}
+                    <span className="flex items-center gap-1.5">
+                      <span
+                        aria-hidden
+                        className={`size-1.5 rounded-full ${stale ? "bg-ask" : "bg-bid motion-safe:animate-pulse"}`}
+                      />
+                      {stale ? "Refresh failed, retrying" : "Live"} <span className="num">{formatClock(at)}</span>
+                    </span>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         </div>
-      </div>
-      <div className="flex items-center gap-2">
-        {watch && <WatchMenu contract={selected} watch={watch} labeled />}
-        <ShareButton />
+        <div className="flex shrink-0 items-center gap-2">
+          {watch && <WatchMenu contract={selected} watch={watch} labeled compact={compact} />}
+          <ShareButton compact={compact} />
+        </div>
       </div>
     </header>
   );
 }
 
-function ShareButton() {
+// Once the page scrolls the header to the nav bar, it pins there and shrinks
+// to one line. It holds its full height in the layout until it has grown back,
+// so the page below never moves as it changes size.
+function useCompactHeader() {
+  const header = useRef<HTMLElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const [compact, setCompact] = useState(false);
+  // The full header's height, held while it is shrunk or growing back.
+  const [room, setRoom] = useState<number | null>(null);
+
+  useEffect(() => {
+    let pinned = false;
+    let frame = 0;
+    let timer = 0;
+
+    function check() {
+      frame = 0;
+      const node = header.current;
+      const body = panel.current;
+      if (!node?.parentElement || !body) return;
+      // Pinned once it sits lower than its own place at the top of the page.
+      const next = node.getBoundingClientRect().top - node.parentElement.getBoundingClientRect().top > 1;
+      if (next === pinned) return;
+      pinned = next;
+      window.clearTimeout(timer);
+      if (next) {
+        // Measured before it shrinks. Already held if it was still growing back.
+        const full = body.offsetHeight;
+        setRoom((held) => held ?? full);
+      } else {
+        timer = window.setTimeout(() => setRoom(null), MORPH_MS + 50);
+      }
+      setCompact(next);
+    }
+    function schedule() {
+      if (!frame) frame = requestAnimationFrame(check);
+    }
+
+    check();
+    window.addEventListener("scroll", schedule, { passive: true });
+    window.addEventListener("resize", schedule);
+    return () => {
+      window.removeEventListener("scroll", schedule);
+      window.removeEventListener("resize", schedule);
+      cancelAnimationFrame(frame);
+      window.clearTimeout(timer);
+    };
+  }, []);
+
+  return { header, panel, compact, room };
+}
+
+function ShareButton({ compact = false }: { compact?: boolean }) {
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     if (!copied) return;
@@ -314,10 +428,14 @@ function ShareButton() {
           .then(() => setCopied(true))
           .catch(() => {});
       }}
-      className={`flex h-9 items-center gap-2 rounded-md border border-line px-3 text-sm font-medium text-muted hover:border-accent ${ring}`}
+      className={`flex h-9 items-center justify-center gap-2 rounded-md border border-line px-3 text-sm font-medium text-muted hover:border-accent ${ring} ${
+        compact ? "max-sm:w-9 max-sm:px-0" : ""
+      }`}
     >
       {copied ? <Check aria-hidden className="size-4 text-bid" /> : <Share aria-hidden className="size-4" />}
-      <span aria-live="polite">{copied ? "Copied" : "Share"}</span>
+      <span aria-live="polite" className={compact ? "max-sm:sr-only" : ""}>
+        {copied ? "Copied" : "Share"}
+      </span>
     </button>
   );
 }
@@ -390,6 +508,7 @@ function Outcomes({
   selectedId,
   slotOf,
   pictured,
+  holdings,
   onSelect,
   onTrade,
 }: {
@@ -397,6 +516,8 @@ function Outcomes({
   selectedId: string;
   slotOf: Map<string, number>;
   pictured: boolean;
+  // The side buttons of held outcomes wear a ticket.
+  holdings: TradingContext["holdings"];
   onSelect: (contractId: string) => void;
   onTrade: (contractId: string, side: Side) => void;
 }) {
@@ -422,6 +543,10 @@ function Outcomes({
           const active = contract.id === selectedId;
           const slot = slotOf.get(contract.id);
           const noPrice = contract.yesBid != null ? 1 - contract.yesBid : null;
+          const mine = holdings.filter((holding) => holding.contractId === contract.id);
+          const held = (side: Side) => heldLabel(mine.filter((holding) => holding.side === side));
+          // The row's own background, around the badge.
+          const badgeRing = active ? "ring-paper" : "ring-canvas";
           return (
             <li
               key={contract.id}
@@ -465,7 +590,7 @@ function Outcomes({
               </div>
               {!contract.open && contract.settlement != null ? (
                 <div className="col-span-2 sm:col-span-1">
-                  <ResultPill contract={contract} />
+                  <ResultPill contract={contract} held={heldLabel(mine)} badgeRing={badgeRing} />
                 </div>
               ) : (
                 <div className="col-span-2 grid grid-cols-2 gap-2 sm:col-span-1">
@@ -473,12 +598,16 @@ function Outcomes({
                     side="yes"
                     price={odds(contract.yesAsk)}
                     disabled={!contract.open || contract.yesAsk == null}
+                    held={held("yes")}
+                    badgeRing={badgeRing}
                     onClick={() => onTrade(contract.id, "yes")}
                   />
                   <TradeButton
                     side="no"
                     price={odds(noPrice)}
                     disabled={!contract.open || noPrice == null}
+                    held={held("no")}
+                    badgeRing={badgeRing}
                     onClick={() => onTrade(contract.id, "no")}
                   />
                 </div>
@@ -793,8 +922,9 @@ function settledNote(contract: Contract, side: Side, quantity: number) {
 }
 
 // A settled outcome in the list: Won in green, Lost in red, or a scalar
-// market's price. A market with named sides shows the side that won.
-function ResultPill({ contract }: { contract: Contract }) {
+// market's price. A market with named sides shows the side that won. A ticket
+// badge sits on it while the user still holds the outcome, until it pays out.
+function ResultPill({ contract, held, badgeRing }: { contract: Contract; held: string | null; badgeRing: string }) {
   const resolution = resolutionOf(contract)!;
   const named = contract.sideNames != null && resolution.side != null;
   const won = resolution.side === "yes" || named;
@@ -808,14 +938,17 @@ function ResultPill({ contract }: { contract: Contract }) {
         : `Paid ${formatCents(resolution.payout)}`;
   return (
     <span
-      className={`flex h-10 w-full items-center justify-center gap-1.5 rounded-lg text-sm font-semibold ${
+      title={held ?? undefined}
+      className={`relative flex h-10 w-full items-center justify-center gap-1.5 rounded-lg text-sm font-semibold ${
         won ? "bg-bid/10 text-bid" : lost ? "bg-ask/10 text-ask" : "bg-canvas text-muted"
       }`}
     >
+      {held && <HeldBadge ring={badgeRing} />}
       {won && <CircleCheck aria-hidden className="size-4 shrink-0" />}
       {lost && <CircleX aria-hidden className="size-4 shrink-0" />}
       <span className="truncate">{text}</span>
       {named && <span className="sr-only"> won</span>}
+      {held && <span className="sr-only">. {held}</span>}
     </span>
   );
 }
@@ -824,11 +957,16 @@ function TradeButton({
   side,
   price,
   disabled,
+  held,
+  badgeRing,
   onClick,
 }: {
   side: Side;
   price: string;
   disabled: boolean;
+  // "You hold 10 YES" when this side is held, which puts a ticket on it.
+  held: string | null;
+  badgeRing: string;
   onClick: () => void;
 }) {
   return (
@@ -839,10 +977,13 @@ function TradeButton({
         click.stopPropagation();
         onClick();
       }}
-      className={`flex h-10 items-center justify-center gap-1.5 rounded-lg text-sm font-semibold disabled:opacity-40 ${ring} ${sideFill[side]}`}
+      title={held ?? undefined}
+      className={`relative flex h-10 items-center justify-center gap-1.5 rounded-lg text-sm font-semibold disabled:opacity-40 ${ring} ${sideFill[side]}`}
     >
+      {held && <HeldBadge ring={badgeRing} />}
       {side === "yes" ? "Yes" : "No"}
       <span className="num">{price}</span>
+      {held && <span className="sr-only">. {held}</span>}
     </button>
   );
 }

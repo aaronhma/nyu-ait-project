@@ -361,7 +361,7 @@ export function OpenOrders({ rows, showAccount }: { rows: OpenOrderRow[]; showAc
 const won = (row: ActivityRow) => row.kind === "won" || (row.profit ?? 0) >= 0.005;
 const lost = (row: ActivityRow) => row.kind === "lost" || (row.profit ?? 0) <= -0.005;
 
-const FILTERS = [
+export const ACTIVITY_FILTERS = [
   { id: "all", label: "All", test: () => true },
   { id: "buys", label: "Buys", test: (row: ActivityRow) => row.kind === "bought" },
   { id: "sells", label: "Sells", test: (row: ActivityRow) => row.kind === "sold" },
@@ -375,13 +375,13 @@ const PAGE = 25;
 // Every trade, payout and order, newest first, with the thesis notes that
 // make up the trade journal.
 export function Activity({ rows, showAccount }: { rows: ActivityRow[]; showAccount: boolean }) {
-  const [filter, setFilter] = useState<(typeof FILTERS)[number]["id"]>("all");
+  const [filter, setFilter] = useState<(typeof ACTIVITY_FILTERS)[number]["id"]>("all");
   const [limit, setLimit] = useState(PAGE);
   // The row whose receipt is open. Looked up by id, so it stays current as the
   // page refreshes.
   const [openId, setOpenId] = useState<string | null>(null);
   const opened = openId ? rows.find((row) => row.id === openId) : undefined;
-  const test = FILTERS.find((item) => item.id === filter)!.test;
+  const test = ACTIVITY_FILTERS.find((item) => item.id === filter)!.test;
   const matching = rows.filter(test);
   const shown = matching.slice(0, limit);
 
@@ -392,7 +392,7 @@ export function Activity({ rows, showAccount }: { rows: ActivityRow[]; showAccou
       subtitle="Trades, payouts and orders, with your thesis for each."
       aside={
         <div role="group" aria-label="Show" className="flex flex-wrap gap-1.5">
-          {FILTERS.map((item) => {
+          {ACTIVITY_FILTERS.map((item) => {
             const active = item.id === filter;
             return (
               <button
@@ -489,7 +489,7 @@ function ActivityEntry({
 
 // Wins in green and losses in red, like the venues show them. A sale or a
 // partial payout shows the cash it brought in, then its profit below.
-function Amount({ row }: { row: ActivityRow }) {
+export function Amount({ row }: { row: ActivityRow }) {
   const profit =
     row.profit != null && (row.kind === "sold" || row.kind === "won" || row.kind === "paid") ? (
       <span className={`num block text-xs ${tone(row.profit)}`}>
@@ -522,7 +522,7 @@ function tone(value: number) {
 
 // The thesis note on an order, edited in place.
 // `initial` is the order's thesis as the server last sent it.
-function Thesis({ orderId, initial, title }: { orderId: string; initial: string | null; title: string }) {
+export function Thesis({ orderId, initial, title }: { orderId: string; initial: string | null; title: string }) {
   // Shows a just-saved thesis until the next refresh brings it from the server.
   const [saved, setSaved] = useState<{ thesis: string | null } | null>(null);
   const thesis = saved ? saved.thesis : initial;

@@ -62,6 +62,9 @@ html {
   /* The sticky nav bar's height: py-3 around the size-9 account button, plus
      its bottom border. Anything scrolled into view lands below it. */
   --nav-height: calc(3.75rem + 1px);
+  /* A market page's header once it shrinks and pins under the nav bar: py-3
+     around its size-10 picture. */
+  --event-bar-height: 4rem;
   scroll-padding-top: var(--nav-height);
   background: var(--color-canvas);
   color: var(--color-ink);

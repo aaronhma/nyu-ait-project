@@ -54,7 +54,7 @@ export type ReceiptRow = Pick<
   mark?: number | null;
 };
 
-const HEADLINES: Record<ReceiptRow["kind"], [LucideIcon, string]> = {
+export const HEADLINES: Record<ReceiptRow["kind"], [LucideIcon, string]> = {
   position: [Wallet, "Your position"],
   bought: [Ticket, "You bought"],
   sold: [CircleDollarSign, "You sold"],

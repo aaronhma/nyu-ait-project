@@ -60,11 +60,14 @@ export function WatchMenu({
   contract,
   watch,
   labeled = false,
+  compact = false,
 }: {
   contract: { id: string; label: string };
   watch: ReturnType<typeof useEventWatch>;
   // A wider button that says "Watch" or "Watching" beside the icon.
   labeled?: boolean;
+  // With `labeled`: square on phones, the words kept for screen readers.
+  compact?: boolean;
 }) {
   const router = useRouter();
   const on = watch.lists.filter((list) =>
@@ -83,11 +86,17 @@ export function WatchMenu({
       trigger={
         <>
           <Bookmark aria-hidden className={`size-4 ${watched ? "fill-current" : ""}`} />
-          {labeled && <span className="text-sm font-medium">{watched ? "Watching" : "Watch"}</span>}
+          {labeled && (
+            <span className={`text-sm font-medium ${compact ? "max-sm:sr-only" : ""}`}>
+              {watched ? "Watching" : "Watch"}
+            </span>
+          )}
         </>
       }
       triggerClassName={`${
-        labeled ? "flex h-9 items-center gap-2 px-3" : "grid size-7 place-items-center"
+        labeled
+          ? `flex h-9 items-center justify-center gap-2 px-3 ${compact ? "max-sm:w-9 max-sm:px-0" : ""}`
+          : "grid size-7 place-items-center"
       } rounded-md border focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
         watched ? "border-accent text-accent" : "border-line text-muted hover:border-accent"
       }`}

@@ -5,7 +5,8 @@ import { EventDetail } from "@/components/event-detail";
 import { getCurrentUser } from "@/lib/auth";
 import { loadGameWithin } from "@/lib/markets/live";
 import { loadEvent } from "@/lib/markets/load";
-import { loadTradingContext } from "@/lib/trading/portfolio";
+import { getOddsFormat } from "@/lib/odds";
+import { loadEventHistory, loadTradingContext } from "@/lib/trading/portfolio";
 import { loadEventWatch } from "@/lib/watchlists/store";
 
 export const dynamic = "force-dynamic";
@@ -45,9 +46,10 @@ export default async function MarketEventPage({ params, searchParams }: Props) {
   if (!event) notFound();
 
   const user = await getCurrentUser();
-  const [trading, watch, game] = await Promise.all([
+  const [trading, watch, history, game] = await Promise.all([
     user ? loadTradingContext(event.platform, event.eventId) : null,
     user ? loadEventWatch(event.platform, event.eventId) : null,
+    user ? getOddsFormat().then((odds) => loadEventHistory(event, odds)).catch(() => []) : [],
     // A slow feed does not hold up the page. The scoreboard then fills in.
     loadGameWithin(event, 1_500),
   ]);
@@ -60,6 +62,7 @@ export default async function MarketEventPage({ params, searchParams }: Props) {
         signedIn={user != null}
         trading={trading}
         watchInitial={watch}
+        history={history}
         initialOutcome={event.contracts.some((contract) => contract.id === wanted.outcome) ? wanted.outcome! : null}
         initialSide={wanted.side === "yes" || wanted.side === "no" ? wanted.side : null}
         initialGame={game}

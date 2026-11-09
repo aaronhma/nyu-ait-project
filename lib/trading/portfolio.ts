@@ -14,7 +14,10 @@ import { round4, type Action, type Side } from "./pricing";
 // security limits each query to the user's own accounts.
 
 type Market = MarketRef & { title: string; outcome: string | null; category: string | null };
-const MARKET = "market:markets(id, venue, ticker, event_ticker, title, outcome, category)";
+const MARKET_FIELDS = "id, venue, ticker, event_ticker, title, outcome, category";
+const MARKET = `market:markets(${MARKET_FIELDS})`;
+// For filtering rows by their market's columns.
+const MARKET_INNER = `market:markets!inner(${MARKET_FIELDS})`;
 
 type OrderStatus = "pending" | "resting" | "partially_filled" | "filled" | "canceled" | "rejected" | "expired";
 type StoredOrder = {
@@ -45,8 +48,10 @@ type StoredSettlement = {
   settled_at: string;
   market: Market;
 };
-const ORDER = `id, account_id, action, side, price, quantity, filled_quantity, average_fill_price, fees,
-  time_in_force, status, thesis, reject_reason, created_at, updated_at, fills:order_fills(executed_at), ${MARKET}`;
+const ORDER_FIELDS = `id, account_id, action, side, price, quantity, filled_quantity, average_fill_price, fees,
+  time_in_force, status, thesis, reject_reason, created_at, updated_at, fills:order_fills(executed_at)`;
+const ORDER = `${ORDER_FIELDS}, ${MARKET}`;
+const SETTLEMENT_FIELDS = "id, account_id, side, quantity, price, settled_at";
 const OPEN: OrderStatus[] = ["pending", "resting", "partially_filled"];
 // Profits come from replaying every trade, so this many are read. The feed
 // shows the latest of them.
@@ -183,7 +188,7 @@ export async function loadPortfolio(
       .overrideTypes<StoredOrder[], { merge: false }>(),
     supabase
       .from("paper_settlements")
-      .select(`id, account_id, side, quantity, price, settled_at, ${MARKET}`)
+      .select(`${SETTLEMENT_FIELDS}, ${MARKET}`)
       .order("settled_at", { ascending: false })
       .limit(HISTORY)
       .overrideTypes<StoredSettlement[], { merge: false }>(),
@@ -199,31 +204,7 @@ export async function loadPortfolio(
   const scopedSettlements = inScope(settlements.data);
   const now = Date.now();
 
-  const filled = scopedOrders.filter((order) => order.average_fill_price != null && order.filled_quantity > 0);
-  const realized = replay([
-    ...filled.map(
-      (order): LedgerEntry => ({
-        kind: "trade",
-        key: order.id,
-        at: filledAt(order),
-        position: `${order.account_id}:${order.market.id}:${order.side}`,
-        action: order.action,
-        quantity: order.filled_quantity,
-        price: order.average_fill_price!,
-        fee: order.fees,
-      }),
-    ),
-    ...scopedSettlements.map(
-      (settlement): LedgerEntry => ({
-        kind: "payout",
-        key: settlement.id,
-        at: settlement.settled_at,
-        position: `${settlement.account_id}:${settlement.market.id}:${settlement.side}`,
-        quantity: settlement.quantity,
-        price: settlement.price,
-      }),
-    ),
-  ]);
+  const filled = filledOrders(scopedOrders);
 
   const contracts = await liveContracts(held.map((position) => position.market));
   const positionDrafts = held.map((position): Draft<PositionRow> => {
@@ -270,12 +251,7 @@ export async function loadPortfolio(
       }),
     );
 
-  const activityDrafts = [
-    ...scopedOrders.map((order) => orderActivity(order, realized.get(order.id) ?? null, odds)),
-    ...scopedSettlements.map((settlement) => settlementActivity(settlement, realized.get(settlement.id) ?? null)),
-  ]
-    .map((draft) => ({ ...draft, account: label.get(draft.account) ?? "", ago: formatAgo(draft.at, now) }))
-    .sort((left, right) => Date.parse(right.at) - Date.parse(left.at));
+  const activityDrafts = activityOf(scopedOrders, scopedSettlements, label, odds, now);
 
   const scopedAccounts = allAccounts.filter((account) => accountId == null || account.id === accountId);
   // A paper account only changes through trades and payouts, so whatever it
@@ -311,6 +287,52 @@ export async function loadPortfolio(
     openOrders: orderDrafts.map((draft) => withListing<OpenOrderRow>(draft)),
     activity: feed.map((draft) => withListing<ActivityRow>(draft)),
   };
+}
+
+function filledOrders(orders: StoredOrder[]) {
+  return orders.filter((order) => order.average_fill_price != null && order.filled_quantity > 0);
+}
+
+// Every order and payout as a feed row, newest first, with what each sale and
+// payout made. Profits come from replaying the trades, so the rows must hold
+// every trade of each position they touch.
+function activityOf(
+  orders: StoredOrder[],
+  settlements: StoredSettlement[],
+  label: Map<string, string>,
+  odds: OddsFormat,
+  now: number,
+): Draft<ActivityRow>[] {
+  const realized = replay([
+    ...filledOrders(orders).map(
+      (order): LedgerEntry => ({
+        kind: "trade",
+        key: order.id,
+        at: filledAt(order),
+        position: `${order.account_id}:${order.market.id}:${order.side}`,
+        action: order.action,
+        quantity: order.filled_quantity,
+        price: order.average_fill_price!,
+        fee: order.fees,
+      }),
+    ),
+    ...settlements.map(
+      (settlement): LedgerEntry => ({
+        kind: "payout",
+        key: settlement.id,
+        at: settlement.settled_at,
+        position: `${settlement.account_id}:${settlement.market.id}:${settlement.side}`,
+        quantity: settlement.quantity,
+        price: settlement.price,
+      }),
+    ),
+  ]);
+  return [
+    ...orders.map((order) => orderActivity(order, realized.get(order.id) ?? null, odds)),
+    ...settlements.map((settlement) => settlementActivity(settlement, realized.get(settlement.id) ?? null)),
+  ]
+    .map((draft) => ({ ...draft, account: label.get(draft.account) ?? "", ago: formatAgo(draft.at, now) }))
+    .sort((left, right) => Date.parse(right.at) - Date.parse(left.at));
 }
 
 // When the order filled. Resting orders fill after they are placed.
@@ -493,6 +515,75 @@ export async function loadTradingContext(platform: Platform, eventId: string): P
       average: position.average_price,
     })),
   };
+}
+
+// A row of an event page's history: an activity row, with the outcome it was in.
+export type HistoryRow = ActivityRow & { contractId: string };
+
+// Every order and payout the user has had in one event, across their
+// accounts, newest first. Pictures come from the event, already loaded.
+export async function loadEventHistory(event: ListedEvent, odds: OddsFormat): Promise<HistoryRow[]> {
+  const supabase = await createClient();
+  const venue = VENUE_OF[event.platform];
+  const [accounts, orders, settlements] = await Promise.all([
+    supabase.from("accounts").select("id, label").overrideTypes<{ id: string; label: string }[], { merge: false }>(),
+    supabase
+      .from("orders")
+      .select(`${ORDER_FIELDS}, ${MARKET_INNER}`)
+      .eq("market.venue", venue)
+      .eq("market.event_ticker", event.eventId)
+      .order("created_at", { ascending: false })
+      .limit(HISTORY)
+      .overrideTypes<StoredOrder[], { merge: false }>(),
+    supabase
+      .from("paper_settlements")
+      .select(`${SETTLEMENT_FIELDS}, ${MARKET_INNER}`)
+      .eq("market.venue", venue)
+      .eq("market.event_ticker", event.eventId)
+      .order("settled_at", { ascending: false })
+      .limit(HISTORY)
+      .overrideTypes<StoredSettlement[], { merge: false }>(),
+  ]);
+
+  const label = new Map((accounts.data ?? []).map((account) => [account.id, account.label]));
+  const pictures = new Map(event.contracts.map((contract) => [contract.id, contract.image]));
+  return activityOf(orders.data ?? [], settlements.data ?? [], label, odds, Date.now()).map(({ market, ...rest }) => {
+    const outcome = pictures.get(market.ticker);
+    return {
+      ...rest,
+      ...listing(market, outcome ? [outcome] : event.images),
+      contractId: market.ticker,
+    };
+  });
+}
+
+// Everything the user holds, tagged with its event, so the markets board can
+// mark held outcomes without asking per row.
+export type BoardHolding = TradingContext["holdings"][number] & { platform: Platform; eventId: string };
+
+export async function loadBoardHoldings(): Promise<BoardHolding[]> {
+  const supabase = await createClient();
+  const { data } = await supabase
+    .from("paper_positions")
+    .select("side, quantity, average_price, market:markets!inner(venue, ticker, event_ticker)")
+    .gt("quantity", 0)
+    .overrideTypes<
+      {
+        side: Side;
+        quantity: number;
+        average_price: number;
+        market: { venue: MarketRef["venue"]; ticker: string; event_ticker: string };
+      }[],
+      { merge: false }
+    >();
+  return (data ?? []).map((position) => ({
+    platform: PLATFORM_OF[position.market.venue],
+    eventId: position.market.event_ticker,
+    contractId: position.market.ticker,
+    side: position.side,
+    quantity: position.quantity,
+    average: position.average_price,
+  }));
 }
 
 function listing(market: Market, images: Picture[]): Listing {

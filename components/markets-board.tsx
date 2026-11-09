@@ -15,6 +15,7 @@ import {
   type MouseEvent,
   type ReactNode,
 } from "react";
+import { HeldBadge, heldLabel, HeldPicture } from "@/components/held";
 import { ScoreLine } from "@/components/live-game";
 import { anyPictured, EventImage, OutcomeImage } from "@/components/market-image";
 import { useOdds } from "@/components/odds";
@@ -38,6 +39,8 @@ import {
   type ListedEvent,
   type SortKey,
 } from "@/lib/markets/types";
+import type { BoardHolding } from "@/lib/trading/portfolio";
+import type { Side } from "@/lib/trading/pricing";
 import type { BoardWatch, EventWatch } from "@/lib/watchlists/store";
 
 const focusRing = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
@@ -70,10 +73,13 @@ export function MarketsBoard({
   initial,
   query,
   watch,
+  holdings,
 }: {
   initial: Board;
   query: BoardQuery;
   watch: BoardWatch | null;
+  // What the user holds, for the tickets on held events and outcomes.
+  holdings: BoardHolding[];
 }) {
   const router = useRouter();
   const [board, setBoard] = useState(initial);
@@ -87,6 +93,15 @@ export function MarketsBoard({
 
   const apiHref = boardApiHref(query);
   useEffect(() => poll<Board>(apiHref, 15_000, setBoard, setStale), [apiHref]);
+
+  const held = useMemo(() => {
+    const byEvent = new Map<string, BoardHolding[]>();
+    for (const holding of holdings) {
+      const key = `${holding.platform}:${holding.eventId}`;
+      byEvent.set(key, [...(byEvent.get(key) ?? []), holding]);
+    }
+    return byEvent;
+  }, [holdings]);
 
   const navigate = (href: string) => startTransition(() => router.push(href, { scroll: false }));
   const filtered = query.q !== "" || query.venue !== "all" || query.category !== "all";
@@ -151,9 +166,9 @@ export function MarketsBoard({
             clearHref={filtered ? boardHref(query, { q: "", venue: "all", category: "all" }) : null}
           />
         ) : query.view === "grid" ? (
-          <Grid events={board.events} watch={watch} />
+          <Grid events={board.events} watch={watch} held={held} />
         ) : (
-          <Table events={board.events} watch={watch} />
+          <Table events={board.events} watch={watch} held={held} />
         )}
       </div>
 
@@ -331,7 +346,26 @@ function RowWatch({ event, watch }: { event: ListedEvent; watch: BoardWatch }) {
   return <WatchMenu contract={{ id: event.leadId, label: event.subtitle ?? event.title }} watch={state} />;
 }
 
-function Table({ events, watch }: { events: ListedEvent[]; watch: BoardWatch | null }) {
+// The user's holdings by event, keyed "platform:eventId".
+type HeldByEvent = Map<string, BoardHolding[]>;
+const NONE: BoardHolding[] = [];
+
+function heldIn(held: HeldByEvent, event: ListedEvent) {
+  return held.get(`${event.platform}:${event.eventId}`) ?? NONE;
+}
+
+// The ticket on an event's picture, for holdings with no trade button of
+// their own in view: "You hold 10 YES on Gavin Newsom", or "You hold positions
+// in 3 outcomes".
+function eventHeldLabel(event: ListedEvent, held: BoardHolding[]) {
+  const outcomes = new Set(held.map((holding) => holding.contractId));
+  if (outcomes.size > 1) return `You hold positions in ${outcomes.size} outcomes`;
+  const label = heldLabel(held);
+  const contract = event.contracts.length > 1 ? event.contracts.find((item) => outcomes.has(item.id)) : undefined;
+  return label && contract ? `${label} on ${contract.label}` : label;
+}
+
+function Table({ events, watch, held }: { events: ListedEvent[]; watch: BoardWatch | null; held: HeldByEvent }) {
   const th = "px-3 py-2.5 text-xs font-medium tracking-wide text-muted uppercase";
   return (
     <div className="overflow-hidden rounded-lg border border-line bg-paper">
@@ -356,7 +390,7 @@ function Table({ events, watch }: { events: ListedEvent[]; watch: BoardWatch | n
         </thead>
         <tbody className="divide-y divide-line">
           {events.map((event) => (
-            <Row key={`${event.platform}:${event.eventId}`} event={event} watch={watch} />
+            <Row key={`${event.platform}:${event.eventId}`} event={event} watch={watch} held={heldIn(held, event)} />
           ))}
         </tbody>
       </table>
@@ -364,7 +398,7 @@ function Table({ events, watch }: { events: ListedEvent[]; watch: BoardWatch | n
   );
 }
 
-function Row({ event, watch }: { event: ListedEvent; watch: BoardWatch | null }) {
+function Row({ event, watch, held }: { event: ListedEvent; watch: BoardWatch | null; held: BoardHolding[] }) {
   const odds = useOdds();
   const more = event.contracts.length - 1;
   // On a one-outcome event the event's own picture already stands for it.
@@ -380,7 +414,9 @@ function Row({ event, watch }: { event: ListedEvent; watch: BoardWatch | null })
       )}
       <td className="relative px-3 py-3 align-middle">
         <div className="flex items-center gap-3">
-          <EventImage event={event} className="size-10 rounded-lg" />
+          <HeldPicture label={eventHeldLabel(event, held)}>
+            <EventImage event={event} className="size-10 rounded-lg" />
+          </HeldPicture>
           <div className="min-w-0">
             <Link
               href={event.href}
@@ -444,23 +480,31 @@ function Bar({ value, className = "" }: { value: number | null; className?: stri
   );
 }
 
-function Grid({ events, watch }: { events: ListedEvent[]; watch: BoardWatch | null }) {
+function Grid({ events, watch, held }: { events: ListedEvent[]; watch: BoardWatch | null; held: HeldByEvent }) {
   return (
     <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
       {events.map((event) => (
-        <Card key={`${event.platform}:${event.eventId}`} event={event} watch={watch} />
+        <Card key={`${event.platform}:${event.eventId}`} event={event} watch={watch} held={heldIn(held, event)} />
       ))}
     </ul>
   );
 }
 
-function Card({ event, watch }: { event: ListedEvent; watch: BoardWatch | null }) {
+function Card({ event, watch, held }: { event: ListedEvent; watch: BoardWatch | null; held: BoardHolding[] }) {
   const odds = useOdds();
   const binary = event.contracts.length === 1;
   const shown = event.contracts.filter((contract) => contract.open).slice(0, 3);
   const hidden = event.contracts.length - shown.length;
   const pictured = anyPictured(shown);
   const noAsk = event.yesBid != null ? 1 - event.yesBid : null;
+  // Held outcomes wear a ticket on their trade buttons. Those the card does
+  // not list wear it on the event's picture instead.
+  const heldOn = (contractId: string, side?: Side) =>
+    heldLabel(held.filter((holding) => holding.contractId === contractId && (side == null || holding.side === side)));
+  const listed = new Set(binary ? [event.leadId] : shown.map((contract) => contract.id));
+  const unlisted = held.filter((holding) => !listed.has(holding.contractId));
+  const yesHeld = binary ? heldOn(event.leadId, "yes") : null;
+  const noHeld = binary ? heldOn(event.leadId, "no") : null;
 
   return (
     <li className="group relative flex flex-col rounded-lg border border-line bg-paper p-4 transition-colors hover:border-muted">
@@ -480,7 +524,9 @@ function Card({ event, watch }: { event: ListedEvent; watch: BoardWatch | null }
       </div>
 
       <div className="mt-3 flex items-start gap-3">
-        <EventImage event={event} className="size-10 rounded-lg" />
+        <HeldPicture label={eventHeldLabel(event, unlisted)}>
+          <EventImage event={event} className="size-10 rounded-lg" />
+        </HeldPicture>
         <h2 className="line-clamp-2 min-h-10 min-w-0 flex-1 leading-5 font-medium text-ink">
           <Link
             href={event.href}
@@ -504,17 +550,21 @@ function Card({ event, watch }: { event: ListedEvent; watch: BoardWatch | null }
             <Link
               href={tradeHref(event.href, event.leadId, "yes")}
               prefetch={false}
-              aria-label={`Buy Yes at ${odds(event.yesAsk)}`}
-              className={`pressable flex h-9 items-center justify-between rounded-md bg-bid/10 px-3 text-bid hover:bg-bid-fill hover:text-white ${focusRing}`}
+              aria-label={`Buy Yes at ${odds(event.yesAsk)}${yesHeld ? `. ${yesHeld}` : ""}`}
+              title={yesHeld ?? undefined}
+              className={`pressable relative flex h-9 items-center justify-between rounded-md bg-bid/10 px-3 text-bid hover:bg-bid-fill hover:text-white ${focusRing}`}
             >
+              {yesHeld && <HeldBadge />}
               Yes <span className="num">{odds(event.yesAsk)}</span>
             </Link>
             <Link
               href={tradeHref(event.href, event.leadId, "no")}
               prefetch={false}
-              aria-label={`Buy No at ${odds(noAsk)}`}
-              className={`pressable flex h-9 items-center justify-between rounded-md bg-ask/10 px-3 text-ask hover:bg-ask-fill hover:text-white ${focusRing}`}
+              aria-label={`Buy No at ${odds(noAsk)}${noHeld ? `. ${noHeld}` : ""}`}
+              title={noHeld ?? undefined}
+              className={`pressable relative flex h-9 items-center justify-between rounded-md bg-ask/10 px-3 text-ask hover:bg-ask-fill hover:text-white ${focusRing}`}
             >
+              {noHeld && <HeldBadge />}
               No <span className="num">{odds(noAsk)}</span>
             </Link>
           </div>
@@ -523,6 +573,7 @@ function Card({ event, watch }: { event: ListedEvent; watch: BoardWatch | null }
         <ul className="mt-3 space-y-1.5 text-sm">
           {shown.map((contract) => {
             const chance = chanceOf(contract);
+            const mine = heldOn(contract.id);
             return (
               // Both halves open the market on this outcome, ready to buy Yes.
               // The row sits above the card's own link overlay.
@@ -549,9 +600,11 @@ function Card({ event, watch }: { event: ListedEvent; watch: BoardWatch | null }
                 <Link
                   href={tradeHref(event.href, contract.id, "yes")}
                   prefetch={false}
-                  aria-label={`Trade ${contract.label}, ${odds(chance)}`}
-                  className={`pressable num flex h-8 w-16 shrink-0 items-center justify-center rounded-md border border-bid/40 text-sm font-medium text-bid group-hover/outcome:border-transparent group-hover/outcome:bg-bid-fill group-hover/outcome:text-white ${focusRing}`}
+                  aria-label={`Trade ${contract.label}, ${odds(chance)}${mine ? `. ${mine}` : ""}`}
+                  title={mine ?? undefined}
+                  className={`pressable num relative flex h-8 w-16 shrink-0 items-center justify-center rounded-md border border-bid/40 text-sm font-medium text-bid group-hover/outcome:border-transparent group-hover/outcome:bg-bid-fill group-hover/outcome:text-white ${focusRing}`}
                 >
+                  {mine && <HeldBadge />}
                   {odds(chance)}
                 </Link>
               </li>
