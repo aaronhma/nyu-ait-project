@@ -1,6 +1,5 @@
-import { chanceOf } from "../markets/model";
+import { markOf } from "../markets/model";
 import type { Contract, Platform } from "../markets/types";
-import { round4 } from "../trading/pricing";
 
 // Price alerts: the rules for when one goes off, shared by the server, which
 // checks them, and the pages, which show them.
@@ -56,18 +55,11 @@ export type AlertRequest = {
   note: string | null;
 };
 
-// The YES price alerts watch: halfway between the best bid and ask. With a
-// side of the book empty it is the market's last price, and once the market
-// resolves it is what YES paid.
+// The YES price alerts watch, which is the one the charts draw: halfway
+// between the best bid and ask. With a side of the book empty it is the
+// market's last price, and once the market resolves it is what YES paid.
 export function alertPrice(contract: Pick<Contract, "yesBid" | "yesAsk" | "last" | "settlement">) {
-  if (contract.settlement != null) return contract.settlement;
-  const { yesBid, yesAsk } = contract;
-  // Kalshi sends 0 and $1 for an empty side.
-  if (yesBid != null && yesAsk != null && yesBid > 0 && yesAsk < 1 && yesAsk >= yesBid) {
-    return round4((yesBid + yesAsk) / 2);
-  }
-  const price = chanceOf(contract);
-  return price == null ? null : round4(price);
+  return markOf(contract);
 }
 
 // Has the price reached the level? Touching it counts.

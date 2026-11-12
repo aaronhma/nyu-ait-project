@@ -1,6 +1,6 @@
 import { polymarketGameRef } from "./live-model";
 import { marketPath } from "./query";
-import type { Contract, GameRef, ListedEvent, Picture, Tick } from "./types";
+import type { Contract, GameRef, ListedEvent, Picture, Platform, Tick } from "./types";
 
 type EventDraft = Pick<
   ListedEvent,
@@ -25,6 +25,35 @@ export function chanceOf({ yesBid, yesAsk, last }: Pick<Contract, "yesBid" | "ye
   if (last != null && last > 0 && last <= 1) return last;
   if (yesBid != null && yesAsk != null && yesAsk >= yesBid && yesAsk > 0) return (yesBid + yesAsk) / 2;
   return yesBid ?? yesAsk;
+}
+
+// The middle of the best bid and ask, or null with a side of the book empty,
+// which Kalshi sends as a bid of 0 or an ask of $1.
+export function midOf({ yesBid, yesAsk }: Pick<Contract, "yesBid" | "yesAsk">) {
+  if (yesBid == null || yesAsk == null || yesBid <= 0 || yesAsk >= 1 || yesAsk < yesBid) return null;
+  return Math.round((yesBid + yesAsk) * 5_000) / 10_000;
+}
+
+// The YES price the charts draw and alerts watch: the midpoint, which holds
+// still while trades bounce between the bid and the ask. With a side of the
+// book empty it is the last price, and once the market resolves, what YES paid.
+export function markOf(contract: Pick<Contract, "yesBid" | "yesAsk" | "last" | "settlement">) {
+  if (contract.settlement != null) return contract.settlement;
+  const price = midOf(contract) ?? chanceOf(contract);
+  return price == null ? null : Math.round(price * 10_000) / 10_000;
+}
+
+// The live price of the kind a venue's history is drawn in, so the end of a
+// chart carries on from what came before it. Kalshi's history is the
+// midpoint. Polymarket US publishes its YES ask to the cent, or its bid when
+// nobody is offering.
+export function chartMark(
+  platform: Platform,
+  contract: Pick<Contract, "yesBid" | "yesAsk" | "last" | "settlement">,
+) {
+  const quote = contract.yesAsk ?? contract.yesBid;
+  if (platform === "kalshi" || contract.settlement != null || quote == null) return markOf(contract);
+  return Math.round(quote * 100) / 100;
 }
 
 // How a settled contract resolved: the side that paid, and its name.

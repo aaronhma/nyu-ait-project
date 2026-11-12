@@ -239,6 +239,16 @@ export const LIVE_SECONDS = 60;
 export type PricePoint = { t: number; p: number };
 export type ContractHistory = { contractId: string; points: PricePoint[] };
 
+// One bar of the candlestick chart: the YES price's open, high, low and close
+// over the period starting at `t`. `v` is the contracts traded in it, null
+// where the venue does not say.
+export type Candle = { t: number; o: number; h: number; l: number; c: number; v: number | null };
+// Candles have no live view: the finest bar is a minute.
+export type CandleRange = Exclude<HistoryRange, "LIVE">;
+export const CANDLE_RANGES: CandleRange[] = ["1H", "6H", "1D", "1W", "ALL"];
+// One outcome's bars, oldest first. `period` is each bar's length in seconds.
+export type CandleBody = { period: number; candles: Candle[] };
+
 // YES-side depth. Bids run best (highest) first, asks best (lowest) first.
 export type BookLevel = { price: number; size: number };
 export type OrderBook = { bids: BookLevel[]; asks: BookLevel[] };

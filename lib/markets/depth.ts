@@ -1,9 +1,14 @@
 import "server-only";
 
 import { cached } from "./cache";
+import { buildCandles, joinSlices, parseKalshiCandles, planCandles, slicesFromSamples, type CandlePlan } from "./candles";
+import { midOf } from "./model";
 import {
   LIVE_SECONDS,
   type BookLevel,
+  type CandleBody,
+  type CandleRange,
+  type Contract,
   type ContractHistory,
   type Depth,
   type HistoryRange,
@@ -67,6 +72,65 @@ export function loadHistory(event: ListedEvent, contractIds: string[], range: Hi
   );
 }
 
+// Polymarket US has no candles, so a bar is built from several price samples:
+// a minute apart for the short ranges, five for a week. ALL takes hourly ones,
+// or daily ones for a market old enough to be drawn in daily bars.
+const POLY_CANDLE_SAMPLES: Record<Exclude<CandleRange, "ALL">, { interval: string; fidelity: number }> = {
+  "1H": { interval: "INTERVAL_1H", fidelity: 1 },
+  "6H": { interval: "INTERVAL_6H", fidelity: 1 },
+  "1D": { interval: "INTERVAL_1D", fidelity: 1 },
+  "1W": { interval: "INTERVAL_1W", fidelity: 5 },
+};
+
+// One outcome's candlestick bars. Unlike the lines, a venue that fails here
+// throws, so the chart can say so instead of drawing nothing.
+export function loadCandles(event: ListedEvent, contract: Contract, range: CandleRange): Promise<CandleBody> {
+  const ttl = range === "1H" || range === "6H" ? 10_000 : 60_000;
+  return cached(`candles:${event.platform}:${contract.id}:${range}`, ttl, async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const opened = Math.floor(Date.parse(event.openTime ?? "") / 1000);
+    const plan = planCandles(range, now, Number.isFinite(opened) ? opened : null);
+    const candles =
+      event.platform === "kalshi"
+        ? await kalshiCandles(event, contract, plan)
+        : buildCandles(await polymarketSlices(contract.id, range, plan), plan, contract.open);
+    return { period: plan.period, candles };
+  });
+}
+
+// Kalshi's candles are a minute, an hour or a day long. Bars are rolled up
+// from the longest of those that fits inside one.
+async function kalshiCandles(event: ListedEvent, contract: Contract, plan: CandlePlan) {
+  if (!event.series) return [];
+  const url = `${KALSHI_TRADE}/series/${encodeURIComponent(event.series)}/markets/${encodeURIComponent(contract.id)}/candlesticks`;
+  const ask = async (start: number, minutes: number) =>
+    parseKalshiCandles(
+      await getJson(url, { start_ts: String(start), end_ts: String(plan.end), period_interval: String(minutes) }),
+    );
+  const minutes = plan.period < HOUR ? 1 : plan.period < DAY ? 60 : 1440;
+  if (minutes === 1) return buildCandles(await ask(plan.start, 1), plan, contract.open);
+
+  // Kalshi sends an hour or a day once it is over. The one still running is
+  // rolled up from its minutes.
+  const [whole, running] = await Promise.all([ask(plan.start, minutes), ask(plan.end - minutes * 60, 1)]);
+  // Its days end at midnight Eastern, so the daily and weekly bars do too.
+  const phase = minutes === 1440 && whole.through != null ? whole.through % DAY : 0;
+  return buildCandles(joinSlices(whole, running), plan, contract.open, phase);
+}
+
+// Polymarket's hourly and daily samples stop at the last whole hour or day
+// too, so ALL adds a finer look at the time since.
+async function polymarketSlices(slug: string, range: CandleRange, plan: CandlePlan) {
+  if (range !== "ALL") return slicesFromSamples(await polymarketSamples(slug, POLY_CANDLE_SAMPLES[range]));
+  // At 180 minutes and up, Polymarket sends one sample a day.
+  const daily = plan.period >= DAY;
+  const [whole, running] = await Promise.all([
+    polymarketSamples(slug, { interval: "INTERVAL_ALL", fidelity: daily ? 180 : 60 }),
+    polymarketSamples(slug, daily ? { interval: "INTERVAL_1D", fidelity: 5 } : { interval: "INTERVAL_1H", fidelity: 1 }),
+  ]);
+  return joinSlices(slicesFromSamples(whole), slicesFromSamples(running));
+}
+
 export function loadDepth(event: ListedEvent, contractId: string): Promise<Depth> {
   return cached(`depth:${event.platform}:${contractId}`, 3_000, async () => {
     if (event.platform === "kalshi") {
@@ -111,33 +175,70 @@ async function kalshiHistory(
   range: Exclude<HistoryRange, "LIVE">,
 ): Promise<PricePoint[]> {
   if (!event.series) return [];
-  const { span, period } = KALSHI_RANGE[range];
+  const { span, period: fixed } = KALSHI_RANGE[range];
   const now = Math.floor(Date.now() / 1000);
   const opened = Math.floor(Date.parse(event.openTime ?? "") / 1000);
   // ALL starts when the market opened, or a year back if that is unknown.
   const start = span > 0 ? now - span : Number.isFinite(opened) ? opened : now - 365 * DAY;
-  const payload = await getJson(
-    `${KALSHI_TRADE}/series/${encodeURIComponent(event.series)}/markets/${encodeURIComponent(ticker)}/candlesticks`,
-    { start_ts: String(start), end_ts: String(now), period_interval: String(period) },
-  );
+  // A market's first weeks are drawn from hours: a point a day makes a staircase of a young market.
+  const period = range === "ALL" && now - start <= 60 * DAY ? 60 : fixed;
+  const url = `${KALSHI_TRADE}/series/${encodeURIComponent(event.series)}/markets/${encodeURIComponent(ticker)}/candlesticks`;
+  const ask = async (from: number, minutes: number) =>
+    kalshiPoints(await getJson(url, { start_ts: String(from), end_ts: String(now), period_interval: String(minutes) }));
+  if (period === 1) return ask(start, 1);
+  // Kalshi sends an hour or a day once it is over. The time since comes from
+  // its minutes, so a market an hour old still has a line.
+  const [whole, running] = await Promise.all([ask(start, period), ask(now - period * 60, 1)]);
+  return joinPoints(whole, running);
+}
 
+// One price per candle: the midpoint of the bid and ask, as Kalshi's own chart
+// draws. Trades bounce between the two, which made the line jitter by a cent.
+// With a side of the book empty, the last trade, then the last price carried on.
+function kalshiPoints(payload: unknown): PricePoint[] {
   const points: PricePoint[] = [];
   for (const candle of asArray(asRecord(payload)?.candlesticks)) {
     const record = asRecord(candle);
     const t = num(record?.end_period_ts);
-    // A period with no trade has no close. Use the quote midpoint, then carry the last price.
     const close = dollars(asRecord(record?.price)?.close_dollars);
     const bid = dollars(asRecord(record?.yes_bid)?.close_dollars);
     const ask = dollars(asRecord(record?.yes_ask)?.close_dollars);
-    const mid = bid != null && ask != null && ask >= bid ? (bid + ask) / 2 : null;
-    const p = close ?? mid ?? points.at(-1)?.p;
+    const p = midOf({ yesBid: bid, yesAsk: ask }) ?? close ?? points.at(-1)?.p;
     if (t != null && p != null) points.push({ t, p });
   }
   return points;
 }
 
+// A finer look at the time since the coarse history ends, added to it.
+function joinPoints(whole: PricePoint[], running: PricePoint[]) {
+  const reached = whole.at(-1)?.t ?? Number.NEGATIVE_INFINITY;
+  return [...whole, ...running.filter((point) => point.t > reached)];
+}
+
+// Polymarket's hourly and daily samples stop at the last whole hour or day
+// too, so the week and the whole history add the time since.
+const POLY_RUNNING: Partial<Record<HistoryRange, { interval: string; fidelity: number }>> = {
+  "1W": { interval: "INTERVAL_1H", fidelity: 1 },
+  ALL: { interval: "INTERVAL_1D", fidelity: 5 },
+};
+
 async function polymarketHistory(slug: string, range: Exclude<HistoryRange, "LIVE">): Promise<PricePoint[]> {
-  const { interval, fidelity } = POLY_RANGE[range];
+  const running = POLY_RUNNING[range];
+  if (!running) return polymarketSamples(slug, POLY_RANGE[range]);
+  const [whole, since] = await Promise.all([
+    polymarketSamples(slug, POLY_RANGE[range]),
+    // The line is still worth drawing without it.
+    polymarketSamples(slug, running).catch(() => []),
+  ]);
+  return joinPoints(whole, since);
+}
+
+// The price every `fidelity` minutes over an interval. Throws when the venue
+// refuses, which the lines treat as no history.
+async function polymarketSamples(
+  slug: string,
+  { interval, fidelity }: { interval: string; fidelity: number },
+): Promise<PricePoint[]> {
   const response = await fetch(POLY_HISTORY, {
     method: "POST",
     headers: { "content-type": "application/json", accept: "application/json", "user-agent": "polytrading" },
@@ -145,7 +246,7 @@ async function polymarketHistory(slug: string, range: Exclude<HistoryRange, "LIV
     cache: "no-store",
     signal: AbortSignal.timeout(12_000),
   });
-  if (!response.ok) return [];
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
   const payload = (await response.json()) as unknown;
   return samples(asRecord(payload)?.history);
 }

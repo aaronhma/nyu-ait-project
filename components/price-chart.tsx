@@ -15,10 +15,9 @@ import {
   type UTCTimestamp,
 } from "lightweight-charts";
 import { Check, X } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { formatChance } from "@/lib/markets/format";
+import { useEffect, useRef, useState } from "react";
+import { formatChance, formatOdds } from "@/lib/markets/format";
 import {
-  HISTORY_RANGES,
   LIVE_SECONDS,
   type ContractHistory,
   type HistoryRange,
@@ -31,20 +30,13 @@ export type ChartLine = { id: string; label: string; slot: number };
 // The CSS variable behind each line's color, by its fixed slot.
 export const SERIES_VARS = ["--color-series-1", "--color-series-2", "--color-series-3", "--color-series-4"];
 
-const RANGE_LABELS: Record<HistoryRange, string> = {
-  LIVE: "Live",
-  "1H": "1H",
-  "6H": "6H",
-  "1D": "1D",
-  "1W": "1W",
-  ALL: "All",
-};
 // Room past the last point for the end labels, as a share of the plotted span.
 const END_ROOM = 0.18;
 // End labels closer than this (px) are pushed apart.
 const LABEL_GAP = 40;
-// The most points a line is drawn with.
-const MAX_BARS = 600;
+// The most points a line is drawn with. Few enough that each is the average
+// of several prices, which is what keeps the line calm.
+const MAX_BARS = 300;
 
 type Hover = { time: number; values: Map<string, number> } | null;
 // `y` is the label's place, pushed apart from the others; `lineY` is where the line really ends.
@@ -56,6 +48,10 @@ type Item = ISeriesApi<"Line"> | ISeriesApi<"Area">;
 // its name and live chance; the legend above shows values at the crosshair. A
 // resolved outcome's line ends at what it paid, marked with a check or a cross.
 //
+// The lines follow the midpoint of the bid and ask, drawn as a curve, the way
+// Kalshi and Polymarket draw theirs. Only the live view shows single trades,
+// as steps.
+//
 // The chart library spaces points evenly by count, not by time. So every line
 // is resampled onto one even time grid, from its first price to now: the
 // x-axis then reads as time, and a young market still fills the full width.
@@ -64,22 +60,23 @@ export function PriceChart({
   eventId,
   lines,
   current,
-  footer,
+  marks,
+  range,
   results = NO_RESULTS,
-  closed = false,
 }: {
   platform: Platform;
   eventId: string;
   lines: ChartLine[];
-  // Live chances, so the lines end where the rest of the page says. A resolved
-  // outcome's is what it paid.
+  // Live chances, as the rest of the page shows them: the end labels read
+  // these. A resolved outcome's is what it paid.
   current: Map<string, number | null>;
+  // Where each line ends: the live midpoint the history is drawn in. The
+  // chance is the last trade, a cent to either side, and would bend the end.
+  marks: Map<string, number | null>;
+  // How far back to draw. The tabs that choose it sit under the chart, in MarketChart.
+  range: HistoryRange;
   // Which side each resolved outcome paid.
   results?: Map<string, "yes" | "no">;
-  // Trading is over, so the chart opens on the market's whole history.
-  closed?: boolean;
-  // Shown left of the range tabs, under the chart.
-  footer?: ReactNode;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const chart = useRef<IChartApi | null>(null);
@@ -89,11 +86,12 @@ export function PriceChart({
   const lastValue = useRef(new Map<string, number>());
   const currentRef = useRef(current);
   currentRef.current = current;
+  const marksRef = useRef(marks);
+  marksRef.current = marks;
   // Every charted line has resolved: the chart ends where trading did.
   const settled = lines.length > 0 && lines.every((line) => results.has(line.id));
   const settledRef = useRef(settled);
   settledRef.current = settled;
-  const [range, setRange] = useState<HistoryRange>(closed ? "ALL" : "1D");
   const [history, setHistory] = useState<ContractHistory[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [hover, setHover] = useState<Hover>(null);
@@ -143,12 +141,13 @@ export function PriceChart({
         attributionLogo: false,
       },
       grid: { vertLines: { visible: false } },
-      rightPriceScale: { borderVisible: false, scaleMargins: { top: 0.08, bottom: 0.08 } },
+      // A few gridlines, far apart, like the venues' own charts.
+      rightPriceScale: { borderVisible: false, scaleMargins: { top: 0.08, bottom: 0.08 }, tickMarkDensity: 5 },
       timeScale: {
         borderVisible: false,
         timeVisible: true,
         secondsVisible: false,
-        tickMarkFormatter: (time: Time, type: TickMarkType) => formatTick(time as number, type),
+        tickMarkFormatter: (time: Time, type: TickMarkType) => formatTick(time as number, type, grid.current?.step),
       },
       crosshair: {
         mode: CrosshairMode.Magnet,
@@ -236,7 +235,6 @@ export function PriceChart({
       for (const line of lines) {
         const common = {
           lineWidth: 2 as const,
-          lineType: LineType.WithSteps,
           priceLineVisible: false,
           lastValueVisible: false,
           crosshairMarkerRadius: 4,
@@ -271,10 +269,13 @@ export function PriceChart({
     return () => observer.disconnect();
   }, [lines, ids]);
 
-  // Live mode reads in seconds.
+  // Live mode reads in seconds, and draws each trade as a step. The other
+  // ranges are a curve through the midpoint.
   useEffect(() => {
     chart.current?.applyOptions({ timeScale: { secondsVisible: range === "LIVE" } });
-  }, [range]);
+    const lineType = range === "LIVE" ? LineType.WithSteps : LineType.Curved;
+    for (const item of series.current.values()) item.applyOptions({ lineType });
+  }, [range, ids]);
 
   // Resample and draw.
   useEffect(() => {
@@ -288,9 +289,10 @@ export function PriceChart({
     const lastTrade = Math.max(...sources.flatMap((source) => source.points.slice(-1).map((point) => point.t)));
     const end = settledRef.current && Number.isFinite(lastTrade) ? lastTrade : now;
     const tracks = sources.map(({ id, points }) => {
-      // History stops at the last trade. Carry the line to the end at the live
-      // price, or at what a resolved outcome paid.
-      const live = currentRef.current.get(id);
+      // History stops a little short of now. Carry the line to the end at the
+      // live price, or at what a resolved outcome paid. The live view is made
+      // of trades, so it ends on the last one.
+      const live = (range === "LIVE" ? currentRef.current : marksRef.current).get(id);
       const tail = points.at(-1);
       if (tail && end > tail.t) points.push({ t: end, p: live ?? tail.p });
       else if (tail && live != null && results.has(id)) points[points.length - 1] = { t: tail.t, p: live };
@@ -310,7 +312,7 @@ export function PriceChart({
     const next = makeGrid(Math.min(start, end), end);
     grid.current = next;
     for (const track of tracks) {
-      const values = sample(track.points, next.times, range === "LIVE");
+      const values = range === "LIVE" ? sample(track.points, next.times) : average(track.points, next.times, next.step);
       series.current
         .get(track.id)
         ?.setData(
@@ -338,7 +340,7 @@ export function PriceChart({
       added.push(time);
     }
     for (const [id, item] of series.current) {
-      const value = current.get(id) ?? lastValue.current.get(id);
+      const value = marks.get(id) ?? lastValue.current.get(id);
       if (value == null) continue;
       for (const time of added.length > 0 ? added : [lastTime]) item.update({ time: time as UTCTimestamp, value });
       lastValue.current.set(id, value);
@@ -346,7 +348,7 @@ export function PriceChart({
     liveGrid.times.push(...added);
     layout.current.fit();
     layout.current.placeEnds();
-  }, [current, range]);
+  }, [marks, range]);
 
   const empty = history != null && history.every((item) => item.points.length === 0) && range !== "LIVE";
   const labelOf = new Map(lines.map((line) => [line.id, line]));
@@ -355,7 +357,8 @@ export function PriceChart({
     <div>
       <div className="flex min-h-5 flex-wrap items-center gap-x-5 gap-y-1 text-xs">
         {lines.map((line) => {
-          const value = hover?.values.get(line.id) ?? current.get(line.id) ?? null;
+          // Under the crosshair, the line's own value, which can sit on a half.
+          const pointed = hover?.values.get(line.id);
           return (
             <span key={line.id} className="flex min-w-0 items-center gap-1.5">
               <span
@@ -364,7 +367,9 @@ export function PriceChart({
                 style={{ background: `var(${SERIES_VARS[line.slot]})` }}
               />
               <span className="max-w-40 truncate text-muted">{line.label}</span>
-              <span className="num text-ink">{formatChance(value)}</span>
+              <span className="num text-ink">
+                {pointed != null ? formatOdds(pointed, "percent") : formatChance(current.get(line.id) ?? null)}
+              </span>
             </span>
           );
         })}
@@ -420,31 +425,6 @@ export function PriceChart({
           </div>
         )}
       </div>
-
-      <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-        <div className="text-sm text-muted">{footer}</div>
-        <div role="group" aria-label="Chart range" className="flex gap-1">
-          {HISTORY_RANGES.map((option) => (
-            <button
-              key={option}
-              type="button"
-              aria-pressed={range === option}
-              onClick={() => setRange(option)}
-              className={`num flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
-                range === option ? "bg-ink/8 font-semibold text-ink" : "text-muted hover:text-ink"
-              }`}
-            >
-              {option === "LIVE" && (
-                <span
-                  aria-hidden
-                  className={`size-1.5 rounded-full bg-ask ${range === "LIVE" ? "motion-safe:animate-pulse" : ""}`}
-                />
-              )}
-              {RANGE_LABELS[option]}
-            </button>
-          ))}
-        </div>
-      </div>
     </div>
   );
 }
@@ -460,12 +440,12 @@ function makeGrid(start: number, end: number): Grid {
   return { times, step };
 }
 
-// Each grid time takes the latest price at or before it. Before a line's
-// first price there is nothing to draw, except in live mode, where the first
-// price (the last fill before the window) stands in.
-function sample(points: PricePoint[], times: number[], seed: boolean): (number | null)[] {
+// The live view: each grid time takes the latest price at or before it, so
+// every trade shows as its own step. Before the first, the first price (the
+// last fill before the window) stands in.
+function sample(points: PricePoint[], times: number[]): (number | null)[] {
   let cursor = 0;
-  let value: number | null = seed && points[0] ? points[0].p : null;
+  let value: number | null = points[0]?.p ?? null;
   return times.map((time) => {
     while (cursor < points.length && points[cursor].t <= time) {
       value = points[cursor].p;
@@ -475,11 +455,50 @@ function sample(points: PricePoint[], times: number[], seed: boolean): (number |
   });
 }
 
+// Every other range: each grid time takes the average price over the stretch
+// that ends at it. A price holds until the next one, as the venues only report
+// changes. Averaged, a blip of a minute barely shows and a real move lands as
+// a short ramp, which is how Kalshi and Polymarket draw their own charts.
+// Before a line's first price there is nothing to draw, and its last point is
+// exactly the price now.
+function average(points: PricePoint[], times: number[], step: number): (number | null)[] {
+  let cursor = 0;
+  let value: number | null = null;
+  const values = times.map((time) => {
+    let from = time - step;
+    let sum = 0;
+    let span = 0;
+    while (cursor < points.length && points[cursor].t <= time) {
+      const changed = Math.max(points[cursor].t, from);
+      if (value != null) {
+        sum += value * (changed - from);
+        span += changed - from;
+      }
+      from = changed;
+      value = points[cursor].p;
+      cursor += 1;
+    }
+    if (value == null) return null;
+    sum += value * (time - from);
+    span += time - from;
+    return span > 0 ? sum / span : value;
+  });
+  const last = points.at(-1);
+  if (last && values.length > 0) values[values.length - 1] = last.p;
+  // Round each corner off over its neighbors. The library's curve swings past
+  // a sharp one, drawing a little horn the price never made. The ends stay put.
+  return values.map((value, index) => {
+    const before = values[index - 1];
+    const after = values[index + 1];
+    return value == null || before == null || after == null ? value : (before + 2 * value + after) / 4;
+  });
+}
+
 type Autoscale = { priceRange: { minValue: number; maxValue: number } | null } | null;
 
 // Fit the lines with some headroom, never past 0% or 100%. A line with no
 // prices in view has no range, and is left out of the fit.
-function padRange(original: () => Autoscale): Autoscale {
+export function padRange(original: () => Autoscale): Autoscale {
   const result = original();
   if (!result?.priceRange) return result;
   const { minValue, maxValue } = result.priceRange;
@@ -490,17 +509,17 @@ function padRange(original: () => Autoscale): Autoscale {
 function themeOptions() {
   return {
     layout: { textColor: cssVar("--color-muted") },
-    grid: { horzLines: { color: withAlpha(cssVar("--color-line"), 0.7), style: LineStyle.Dotted } },
+    grid: { horzLines: { color: cssVar("--color-line"), style: LineStyle.SparseDotted } },
     crosshair: { vertLine: { color: cssVar("--color-muted") } },
   };
 }
 
-function cssVar(name: string) {
+export function cssVar(name: string) {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || "#888888";
 }
 
 // "#2a78d6" at 20% opacity.
-function withAlpha(hex: string, alpha: number) {
+export function withAlpha(hex: string, alpha: number) {
   const match = /^#([0-9a-f]{6})$/i.exec(hex);
   if (!match) return hex;
   const value = Number.parseInt(match[1], 16);
@@ -518,7 +537,11 @@ function dedupe(points: PricePoint[]) {
 }
 
 // Axis labels in the reader's own time zone.
-function formatTick(seconds: number, type: TickMarkType) {
+//
+// The library labels the first point after each round time, and with points
+// `step` seconds apart that point is rarely on it. So a label is rounded down
+// to the round time it stands for: "10:00 PM", not "10:01 PM".
+export function formatTick(seconds: number, type: TickMarkType, step = 0) {
   const date = new Date(seconds * 1000);
   if (type === TickMarkType.Year) return String(date.getFullYear());
   if (type === TickMarkType.Month || type === TickMarkType.DayOfMonth) {
@@ -527,6 +550,8 @@ function formatTick(seconds: number, type: TickMarkType) {
   if (type === TickMarkType.TimeWithSeconds) {
     return date.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", second: "2-digit" });
   }
+  const minutes = [1, 5, 15, 30].find((unit) => unit * 60 >= step) ?? 60;
+  date.setMinutes(Math.floor(date.getMinutes() / minutes) * minutes, 0, 0);
   return date.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
 }
 

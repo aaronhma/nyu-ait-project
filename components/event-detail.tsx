@@ -11,7 +11,8 @@ import { useOdds } from "@/components/odds";
 import { OrderBook, type BookPick } from "@/components/order-book";
 import { OrderTicket, sideFill, type TicketPreset } from "@/components/order-ticket";
 import { Receipt } from "@/components/receipt";
-import { PriceChart, SERIES_VARS, type ChartLine } from "@/components/price-chart";
+import { MarketChart, type ChartType } from "@/components/market-chart";
+import { SERIES_VARS, type ChartLine } from "@/components/price-chart";
 import { SidePill } from "@/components/side-pill";
 import { VenueBadge } from "@/components/venue-badge";
 import { useEventWatch, WatchMenu } from "@/components/watch-menu";
@@ -26,7 +27,7 @@ import {
   formatWhen,
   formatVolume,
 } from "@/lib/markets/format";
-import { chanceOf, resolutionOf } from "@/lib/markets/model";
+import { chanceOf, chartMark, resolutionOf } from "@/lib/markets/model";
 import { poll } from "@/lib/markets/poll";
 import { VENUE_LABELS, type Contract, type ListedEvent, type LiveGame } from "@/lib/markets/types";
 import { fillPrice, round4, type Action, type Side } from "@/lib/trading/pricing";
@@ -72,6 +73,8 @@ export function EventDetail({
   const [preset, setPreset] = useState<TicketPreset | null>(() =>
     initialSide ? { side: initialSide, action: "buy", limit: null, nonce: 0 } : null,
   );
+  // Lines comparing the outcomes, as the venues draw them, or candles for the selected one.
+  const [chartType, setChartType] = useState<ChartType>("lines");
   const ticket = useRef<HTMLDivElement>(null);
   const watch = useEventWatch(event, watchInitial);
   const live = useLiveGame(event.platform, event.eventId, initialGame, event.game != null);
@@ -121,11 +124,17 @@ export function EventDetail({
       : [...charted.slice(0, MAX_LINES - 1), selected.id];
     return ids.map((id, slot) => ({ id, slot, label: labels.get(id) ?? selected.label }));
   }, [charted, selected.id, selected.label, labels]);
-  const slotOf = new Map(lines.map((line) => [line.id, line.slot]));
+  // The outcomes list marks each charted line with its color. Candles draw no lines.
+  const slotOf = new Map(chartType === "lines" ? lines.map((line) => [line.id, line.slot]) : []);
   // A resolved outcome's line ends at what it paid, not its last trade.
   const current = useMemo(
     () => new Map(event.contracts.map((contract) => [contract.id, contract.settlement ?? chanceOf(contract)])),
     [event.contracts],
+  );
+  // Where each line and bar ends: the live price of the kind its history is drawn in.
+  const marks = useMemo(
+    () => new Map(event.contracts.map((contract) => [contract.id, chartMark(event.platform, contract)])),
+    [event.platform, event.contracts],
   );
   const results = useMemo(
     () =>
@@ -161,12 +170,21 @@ export function EventDetail({
           <section aria-label="Price">
             <Hero contract={selected} label={multi ? selected.label : null} pictured={pictured} />
             <div className="mt-6">
-              <PriceChart
+              <MarketChart
+                type={chartType}
+                onTypeChange={setChartType}
                 platform={event.platform}
                 eventId={event.eventId}
                 lines={lines}
                 current={current}
+                marks={marks}
                 results={results}
+                candle={{
+                  contractId: selected.id,
+                  label: multi ? selected.label : null,
+                  live: marks.get(selected.id) ?? null,
+                  settled: selected.settlement != null,
+                }}
                 closed={!event.open}
                 footer={
                   <>

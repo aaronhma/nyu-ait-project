@@ -3,8 +3,11 @@ import { formatCents, formatChance, formatOdds, formatReturn, formatVolume, limi
 import {
   categoryKey,
   chanceOf,
+  chartMark,
   interleave,
+  markOf,
   matchesQuery,
+  midOf,
   parseKalshiEvent,
   parseKalshiSearch,
   parsePolymarketEvent,
@@ -43,6 +46,31 @@ describe("prices", () => {
     expect(chanceOf({ yesBid: 0.55, yesAsk: 0.57, last: 0.56 })).toBe(0.56);
     expect(chanceOf({ yesBid: 0.26, yesAsk: 0.3, last: 0 })).toBeCloseTo(0.28);
     expect(chanceOf({ yesBid: null, yesAsk: null, last: null })).toBeNull();
+  });
+
+  it("charts the middle of the quote, which trades on either side of it do not move", () => {
+    expect(midOf({ yesBid: 0.55, yesAsk: 0.56 })).toBe(0.555);
+    // Kalshi sends 0 and $1 for an empty side, which is no quote at all.
+    expect(midOf({ yesBid: 0, yesAsk: 0.3 })).toBeNull();
+    expect(midOf({ yesBid: 0.4, yesAsk: 1 })).toBeNull();
+    expect(midOf({ yesBid: 0.4, yesAsk: null })).toBeNull();
+
+    const quote = { yesBid: 0.55, yesAsk: 0.56, last: 0.56, settlement: null };
+    expect(markOf(quote)).toBe(0.555);
+    expect(markOf({ ...quote, last: 0.55 })).toBe(0.555);
+    // With a side empty, the last trade. Once resolved, what YES paid.
+    expect(markOf({ ...quote, yesAsk: 1 })).toBe(0.56);
+    expect(markOf({ ...quote, settlement: 1 })).toBe(1);
+  });
+
+  it("ends a chart at the kind of price its venue's history is made of", () => {
+    const quote = { yesBid: 0.151, yesAsk: 0.158, last: null, settlement: null };
+    expect(chartMark("kalshi", quote)).toBe(0.1545);
+    // Polymarket US publishes its ask to the cent, or its bid when nobody is offering.
+    expect(chartMark("polymarketus", quote)).toBe(0.16);
+    expect(chartMark("polymarketus", { ...quote, yesAsk: null })).toBe(0.15);
+    expect(chartMark("polymarketus", { ...quote, settlement: 0 })).toBe(0);
+    expect(chartMark("polymarketus", { yesBid: null, yesAsk: null, last: 0.4, settlement: null })).toBe(0.4);
   });
 });
 
