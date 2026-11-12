@@ -22,6 +22,16 @@ export function formatCents(price: number | null): string {
   return formatOdds(price, "price");
 }
 
+// How far a price moved: "+6¢", "−3¢", "0¢", or in points when odds show as a
+// percent. Decimal odds have no sensible difference, so they get cents too.
+export function formatMove(change: number | null, format: OddsFormat): string {
+  if (change == null || !Number.isFinite(change)) return "—";
+  const cents = Math.round(change * 1000) / 10;
+  const size = Math.abs(cents);
+  const sign = cents > 0 ? "+" : cents < 0 ? "−" : "";
+  return `${sign}${Number.isInteger(size) ? String(size) : size.toFixed(1)}${format === "percent" ? "%" : "¢"}`;
+}
+
 export function formatChance(price: number | null): string {
   if (price == null || !Number.isFinite(price)) return "—";
   return `${Math.round(price * 100)}%`;
@@ -70,6 +80,11 @@ export function formatCount(value: number): string {
 
 export function formatClose(iso: string | null): string {
   return formatEastern(iso, { month: "short", day: "numeric" });
+}
+
+// "Tuesday, Oct 27", Eastern time
+export function formatDay(iso: string): string {
+  return formatEastern(iso, { weekday: "long", month: "short", day: "numeric" });
 }
 
 export function formatClock(iso: string): string {

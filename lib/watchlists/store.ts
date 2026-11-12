@@ -6,6 +6,7 @@ import type { Contract, ListedEvent, Platform } from "@/lib/markets/types";
 import { hasSupabaseSecret } from "@/lib/supabase/env";
 import { createClient } from "@/lib/supabase/server";
 import { liveContracts, PLATFORM_OF, saveMarket, VENUE_OF, type MarketRef } from "@/lib/trading/paper";
+import { round4 } from "@/lib/trading/pricing";
 import { checkName, MAX_NOTE, slugify, uniqueSlug } from "./slug";
 
 // Everything here reads and writes with the signed-in user's session, so row
@@ -28,12 +29,14 @@ export type WatchlistRow = {
   yesBid: number | null;
   yesAsk: number | null;
   last: number | null;
+  // How far the last price has moved in a day, where the venue says.
+  change: number | null;
   open: boolean;
   closeTime: string | null;
   note: string | null;
 };
 
-export type Quote = Pick<WatchlistRow, "marketId" | "yesBid" | "yesAsk" | "last" | "open" | "closeTime">;
+export type Quote = Pick<WatchlistRow, "marketId" | "yesBid" | "yesAsk" | "last" | "change" | "open" | "closeTime">;
 
 type Result<T> = T | { error: string };
 
@@ -99,6 +102,7 @@ export async function loadRows(watchlistId: string): Promise<WatchlistRow[]> {
             yesBid: market.yes_bid,
             yesAsk: market.yes_ask,
             last: market.last_price,
+            change: null,
             open: market.status === "open",
             closeTime: market.close_time,
           }),
@@ -272,11 +276,12 @@ export async function removeItem(watchlistId: string, marketId: string): Promise
 }
 
 export function quotesOf(rows: WatchlistRow[]): Quote[] {
-  return rows.map(({ marketId, yesBid, yesAsk, last, open, closeTime }) => ({
+  return rows.map(({ marketId, yesBid, yesAsk, last, change, open, closeTime }) => ({
     marketId,
     yesBid,
     yesAsk,
     last,
+    change,
     open,
     closeTime,
   }));
@@ -293,6 +298,7 @@ function quoteOf(contract: Contract) {
     yesBid: contract.yesBid,
     yesAsk: contract.yesAsk,
     last: contract.last,
+    change: contract.last != null && contract.previous != null ? round4(contract.last - contract.previous) : null,
     open: contract.open,
     closeTime: contract.closeTime,
   };

@@ -30,6 +30,10 @@
      dark mode needs deeper shades, since its bid and ask are pastel. */
   --color-bid-fill: #0e7a45;
   --color-ask-fill: #b4332b;
+  /* A triggered price alert: the amber of its border and icon, and the surface
+     behind it. Ink, muted and accent text all clear 4.5:1 on that surface. */
+  --color-notice: #a16207;
+  --color-notice-paper: #fdf3d0;
   /* Chart lines, one per outcome, in this fixed order. Validated for color
      vision deficiency against the paper surface in both themes. */
   --color-series-1: #2a78d6;
@@ -52,6 +56,8 @@
   --color-ask: #ff8d86;
   --color-bid-fill: #15803d;
   --color-ask-fill: #dc2626;
+  --color-notice: #f2c14e;
+  --color-notice-paper: #3a2f12;
   --color-series-1: #3987e5;
   --color-series-2: #d95926;
   --color-series-3: #199e70;

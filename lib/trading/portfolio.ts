@@ -58,7 +58,10 @@ const OPEN: OrderStatus[] = ["pending", "resting", "partially_filled"];
 const HISTORY = 1000;
 const FEED = 200;
 
-export type PortfolioAccount = { id: string; label: string };
+type AccountKind = "paper" | "kalshi" | "polymarket";
+
+// Cash is null for an exchange account, whose money stays at the venue.
+export type PortfolioAccount = { id: string; label: string; kind: AccountKind; cash: number | null };
 
 // A market as a row shows it.
 export type Listing = {
@@ -94,6 +97,8 @@ export type PositionRow = Listing & {
 // A resting order, as the activity feed shows it, with its fill and how long it lasts.
 export type OpenOrderRow = ActivityRow & {
   filled: string;
+  // Contracts still waiting to fill.
+  remaining: number;
   timeInForce: string;
 };
 
@@ -170,7 +175,7 @@ export async function loadPortfolio(
       .select("id, kind, label, cash, starting_cash")
       .order("created_at")
       .overrideTypes<
-        { id: string; kind: string; label: string; cash: number; starting_cash: number | null }[],
+        { id: string; kind: AccountKind; label: string; cash: number | null; starting_cash: number | null }[],
         { merge: false }
       >(),
     supabase
@@ -247,6 +252,7 @@ export async function loadPortfolio(
         account: label.get(order.account_id) ?? "",
         ago: formatAgo(order.created_at, now),
         filled: `${formatCount(order.filled_quantity)} / ${formatCount(order.quantity)}`,
+        remaining: order.quantity - order.filled_quantity,
         timeInForce: order.time_in_force.toUpperCase(),
       }),
     );
@@ -262,7 +268,7 @@ export async function loadPortfolio(
       const cost = (positions.data ?? [])
         .filter((position) => position.account_id === account.id)
         .reduce((sum, position) => sum + position.quantity * position.average_price, 0);
-      return total + account.cash + cost - account.starting_cash!;
+      return total + (account.cash ?? 0) + cost - account.starting_cash!;
     }, 0);
 
   const feed = activityDrafts.slice(0, FEED);
@@ -274,10 +280,10 @@ export async function loadPortfolio(
   const positionRows = positionDrafts.map((draft) => withListing<PositionRow>(draft));
 
   return {
-    accounts: allAccounts.map(({ id, label }) => ({ id, label })),
+    accounts: allAccounts.map(({ id, label, kind, cash }) => ({ id, label, kind, cash })),
     accountId,
     summary: {
-      cash: scopedAccounts.reduce((total, account) => total + account.cash, 0),
+      cash: scopedAccounts.reduce((total, account) => total + (account.cash ?? 0), 0),
       positionsValue: positionRows.reduce((total, row) => total + row.value, 0),
       unrealized: positionRows.reduce((total, row) => total + (row.pnl ?? 0), 0),
       realized: realizedTotal,

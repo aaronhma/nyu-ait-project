@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Familjen_Grotesk, Spline_Sans_Mono } from "next/font/google";
+import { AlertsProvider } from "@/components/alerts-provider";
 import { OddsProvider } from "@/components/odds";
 import { SiteFooter } from "@/components/site-footer";
 import { SiteNav } from "@/components/site-nav";
@@ -54,11 +55,14 @@ export default async function RootLayout({
           Skip to content
         </a>
         <OddsProvider saved={odds}>
-          <SiteNav user={user} />
-          <main id="content" className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:px-8">
-            {children}
-          </main>
-          <SiteFooter />
+          {/* Checks the user's price alerts from every page, and shows the toast when one triggers. */}
+          <AlertsProvider signedIn={user != null}>
+            <SiteNav user={user} />
+            <main id="content" className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:px-8">
+              {children}
+            </main>
+            <SiteFooter />
+          </AlertsProvider>
         </OddsProvider>
       </body>
     </html>
