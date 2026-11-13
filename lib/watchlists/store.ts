@@ -1,5 +1,6 @@
 import "server-only";
 
+import { cache } from "react";
 import { loadEvent } from "@/lib/markets/load";
 import { marketPath } from "@/lib/markets/query";
 import type { Contract, ListedEvent, Platform } from "@/lib/markets/types";
@@ -54,8 +55,9 @@ const MARKET = "market:markets(id, venue, ticker, event_ticker, title, outcome, 
 const SETUP = "Adding markets needs SUPABASE_SECRET_KEY in .env.local.";
 const MISSING = "This watchlist no longer exists.";
 
-// Oldest first, so /watchlists opens the first one made.
-export async function listWatchlists(): Promise<WatchlistSummary[]> {
+// Oldest first, so /watchlists opens the first one made. Asked once per
+// request: a page and its title both want the list.
+export const listWatchlists = cache(async (): Promise<WatchlistSummary[]> => {
   const supabase = await createClient();
   const { data } = await supabase
     .from("watchlists")
@@ -63,7 +65,7 @@ export async function listWatchlists(): Promise<WatchlistSummary[]> {
     .order("created_at")
     .overrideTypes<{ id: string; name: string; slug: string; items: { count: number }[] }[], { merge: false }>();
   return (data ?? []).map(({ items, ...list }) => ({ ...list, count: items[0]?.count ?? 0 }));
-}
+});
 
 export async function watchlistExists(id: string) {
   if (!UUID.test(id)) return false;
@@ -71,6 +73,8 @@ export async function watchlistExists(id: string) {
   const { data } = await supabase.from("watchlists").select("id").eq("id", id).maybeSingle();
   return data != null;
 }
+
+type StoredItem = { note: string | null; market: StoredMarket };
 
 // The watchlist's contracts in the order they were added, priced live where
 // the exchange answers and from the last saved quote where it does not.
@@ -81,8 +85,48 @@ export async function loadRows(watchlistId: string): Promise<WatchlistRow[]> {
     .select(`note, ${MARKET}`)
     .eq("watchlist_id", watchlistId)
     .order("added_at")
-    .overrideTypes<{ note: string | null; market: StoredMarket }[], { merge: false }>();
-  const items = data ?? [];
+    .overrideTypes<StoredItem[], { merge: false }>();
+  return priced(data ?? []);
+}
+
+// The same rows, found by the watchlist's slug. A page knows the slug from its
+// URL, so it can ask for the rows while it looks the watchlist up, not after.
+export async function loadRowsBySlug(slug: string): Promise<WatchlistRow[]> {
+  const supabase = await createClient();
+  const { data } = await supabase
+    .from("watchlist_items")
+    .select(`note, ${MARKET}, watchlist:watchlists!inner(slug)`)
+    .eq("watchlist.slug", slug)
+    .order("added_at")
+    .overrideTypes<StoredItem[], { merge: false }>();
+  return priced(data ?? []);
+}
+
+// Every watchlist, and the rows of the one `choose` picks, for the dashboard.
+// The lists arrive with their items, so this is one round trip to the
+// database where listing them and then loading one's rows would be two.
+export async function loadChosenWatchlist(
+  choose: (lists: WatchlistSummary[]) => Promise<WatchlistSummary | null>,
+): Promise<{ lists: WatchlistSummary[]; active: WatchlistSummary | null; rows: WatchlistRow[] }> {
+  const supabase = await createClient();
+  const { data } = await supabase
+    .from("watchlists")
+    .select(`id, name, slug, items:watchlist_items(note, added_at, ${MARKET})`)
+    .order("created_at")
+    .overrideTypes<
+      { id: string; name: string; slug: string; items: (StoredItem & { added_at: string })[] }[],
+      { merge: false }
+    >();
+  const found = data ?? [];
+  const lists = found.map(({ items, ...list }) => ({ ...list, count: items.length }));
+  const active = await choose(lists);
+  const items = found.find((list) => list.id === active?.id)?.items ?? [];
+  // In the order they were added, as on the watchlist's own page.
+  const ordered = [...items].sort((left, right) => Date.parse(left.added_at) - Date.parse(right.added_at));
+  return { lists, active, rows: await priced(ordered) };
+}
+
+async function priced(items: StoredItem[]): Promise<WatchlistRow[]> {
   const live = await liveContracts(items.map((item) => item.market));
 
   return items.map(({ note, market }) => {

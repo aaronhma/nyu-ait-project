@@ -7,7 +7,7 @@ import { marketPath } from "@/lib/markets/query";
 import type { ListedEvent, Picture, Platform } from "@/lib/markets/types";
 import { createClient } from "@/lib/supabase/server";
 import { replay, type LedgerEntry } from "./ledger";
-import { liveContracts, PLATFORM_OF, VENUE_OF, type MarketRef } from "./paper";
+import { liveContracts, PLATFORM_OF, syncPaper, VENUE_OF, type MarketRef } from "./paper";
 import { round4, type Action, type Side } from "./pricing";
 
 // Everything here reads with the signed-in user's session, so row level
@@ -295,6 +295,20 @@ export async function loadPortfolio(
   };
 }
 
+// The portfolio, once resting orders the market has reached are filled and
+// settled markets paid out. Checking for those and reading the book are a
+// round trip to the database each, so they run together, and the book is read
+// again only when the check changed something.
+export async function loadSyncedPortfolio(
+  userId: string,
+  requested: string | undefined,
+  odds: OddsFormat,
+  options: { pictures?: boolean } = {},
+): Promise<Portfolio> {
+  const [changed, portfolio] = await Promise.all([syncPaper(userId), loadPortfolio(requested, odds, options)]);
+  return changed ? loadPortfolio(requested, odds, options) : portfolio;
+}
+
 function filledOrders(orders: StoredOrder[]) {
   return orders.filter((order) => order.average_fill_price != null && order.filled_quantity > 0);
 }
@@ -479,42 +493,45 @@ export type TradingContext = {
 // not held by resting buys, and what it holds in this event.
 export async function loadTradingContext(platform: Platform, eventId: string): Promise<TradingContext | null> {
   const supabase = await createClient();
-  const { data: account } = await supabase
-    .from("accounts")
-    .select("id, label, cash")
-    .eq("kind", "paper")
-    .eq("status", "active")
-    .order("created_at")
-    .limit(1)
-    .maybeSingle<{ id: string; label: string; cash: number }>();
-  if (!account) return null;
-
-  const [resting, held] = await Promise.all([
+  // All three at once. The orders and positions are asked for every account
+  // the user owns and narrowed to the paper one here, which saves waiting for
+  // its id first.
+  const [{ data: account }, resting, held] = await Promise.all([
+    supabase
+      .from("accounts")
+      .select("id, label, cash")
+      .eq("kind", "paper")
+      .eq("status", "active")
+      .order("created_at")
+      .limit(1)
+      .maybeSingle<{ id: string; label: string; cash: number }>(),
     supabase
       .from("orders")
-      .select("price, quantity, filled_quantity")
-      .eq("account_id", account.id)
+      .select("account_id, price, quantity, filled_quantity")
       .eq("action", "buy")
       .eq("status", "resting")
-      .overrideTypes<{ price: number; quantity: number; filled_quantity: number }[], { merge: false }>(),
+      .overrideTypes<{ account_id: string; price: number; quantity: number; filled_quantity: number }[], { merge: false }>(),
     supabase
       .from("paper_positions")
-      .select("side, quantity, average_price, market:markets!inner(ticker, venue, event_ticker)")
-      .eq("account_id", account.id)
+      .select("account_id, side, quantity, average_price, market:markets!inner(ticker, venue, event_ticker)")
       .eq("market.venue", VENUE_OF[platform])
       .eq("market.event_ticker", eventId)
       .overrideTypes<
-        { side: Side; quantity: number; average_price: number; market: { ticker: string } }[],
+        { account_id: string; side: Side; quantity: number; average_price: number; market: { ticker: string } }[],
         { merge: false }
       >(),
   ]);
-  const reserved = (resting.data ?? []).reduce(
+  if (!account) return null;
+  const own = <T extends { account_id: string }>(rows: T[] | null) =>
+    (rows ?? []).filter((row) => row.account_id === account.id);
+
+  const reserved = own(resting.data).reduce(
     (total, order) => total + (order.quantity - order.filled_quantity) * order.price,
     0,
   );
   return {
     account: { id: account.id, label: account.label, available: account.cash - reserved },
-    holdings: (held.data ?? []).map((position) => ({
+    holdings: own(held.data).map((position) => ({
       contractId: position.market.ticker,
       side: position.side,
       quantity: position.quantity,
@@ -527,17 +544,24 @@ export async function loadTradingContext(platform: Platform, eventId: string): P
 export type HistoryRow = ActivityRow & { contractId: string };
 
 // Every order and payout the user has had in one event, across their
-// accounts, newest first. Pictures come from the event, already loaded.
-export async function loadEventHistory(event: ListedEvent, odds: OddsFormat): Promise<HistoryRow[]> {
+// accounts, newest first. Pictures come from the event, which may still be
+// loading: the database is asked meanwhile, not after.
+export async function loadEventHistory(
+  platform: Platform,
+  eventId: string,
+  loading: Promise<ListedEvent | null>,
+  odds: OddsFormat,
+): Promise<HistoryRow[]> {
   const supabase = await createClient();
-  const venue = VENUE_OF[event.platform];
-  const [accounts, orders, settlements] = await Promise.all([
+  const venue = VENUE_OF[platform];
+  const [event, accounts, orders, settlements] = await Promise.all([
+    loading,
     supabase.from("accounts").select("id, label").overrideTypes<{ id: string; label: string }[], { merge: false }>(),
     supabase
       .from("orders")
       .select(`${ORDER_FIELDS}, ${MARKET_INNER}`)
       .eq("market.venue", venue)
-      .eq("market.event_ticker", event.eventId)
+      .eq("market.event_ticker", eventId)
       .order("created_at", { ascending: false })
       .limit(HISTORY)
       .overrideTypes<StoredOrder[], { merge: false }>(),
@@ -545,11 +569,12 @@ export async function loadEventHistory(event: ListedEvent, odds: OddsFormat): Pr
       .from("paper_settlements")
       .select(`${SETTLEMENT_FIELDS}, ${MARKET_INNER}`)
       .eq("market.venue", venue)
-      .eq("market.event_ticker", event.eventId)
+      .eq("market.event_ticker", eventId)
       .order("settled_at", { ascending: false })
       .limit(HISTORY)
       .overrideTypes<StoredSettlement[], { merge: false }>(),
   ]);
+  if (!event) return [];
 
   const label = new Map((accounts.data ?? []).map((account) => [account.id, account.label]));
   const pictures = new Map(event.contracts.map((contract) => [contract.id, contract.image]));
@@ -639,33 +664,47 @@ export type PaperAccount = {
   counts: { positions: number; openOrders: number; orders: number; filled: number; notes: number; settlements: number };
 };
 
-export async function loadPaperAccount(odds: OddsFormat): Promise<PaperAccount | null> {
+// Resting orders the market has reached are filled first, and settled markets
+// paid out, so the numbers are current. That check runs while the account is
+// looked up, and everything about the account is then read at once: two round
+// trips to the database, where reading one thing after another took four.
+export async function loadPaperAccount(userId: string, odds: OddsFormat): Promise<PaperAccount | null> {
   const supabase = await createClient();
-  const { data: account } = await supabase
-    .from("accounts")
-    .select("id, label, cash, starting_cash, created_at")
-    .eq("kind", "paper")
-    .order("created_at")
-    .limit(1)
-    .maybeSingle<{ id: string; label: string; cash: number; starting_cash: number | null; created_at: string }>();
-  if (!account) return null;
+  const [, { data: found }] = await Promise.all([
+    syncPaper(userId),
+    supabase
+      .from("accounts")
+      .select("id")
+      .eq("kind", "paper")
+      .order("created_at")
+      .limit(1)
+      .maybeSingle<{ id: string }>(),
+  ]);
+  if (!found) return null;
 
   const count = (table: "orders" | "paper_settlements") =>
-    supabase.from(table).select("id", { count: "exact", head: true }).eq("account_id", account.id);
-  const [portfolio, orders, filled, notes, settlements] = await Promise.all([
-    loadPortfolio(account.id, odds, { pictures: false }),
+    supabase.from(table).select("id", { count: "exact", head: true }).eq("account_id", found.id);
+  // The account itself is read here, after the check, which can change its cash.
+  const [{ data: account }, portfolio, orders, filled, notes, settlements, { data: resting }] = await Promise.all([
+    supabase
+      .from("accounts")
+      .select("id, label, cash, starting_cash, created_at")
+      .eq("id", found.id)
+      .maybeSingle<{ id: string; label: string; cash: number; starting_cash: number | null; created_at: string }>(),
+    loadPortfolio(found.id, odds, { pictures: false }),
     count("orders"),
     count("orders").eq("status", "filled"),
     count("orders").not("thesis", "is", null),
     count("paper_settlements"),
+    supabase
+      .from("orders")
+      .select("price, quantity, filled_quantity")
+      .eq("account_id", found.id)
+      .eq("action", "buy")
+      .eq("status", "resting")
+      .overrideTypes<{ price: number; quantity: number; filled_quantity: number }[], { merge: false }>(),
   ]);
-  const { data: resting } = await supabase
-    .from("orders")
-    .select("price, quantity, filled_quantity")
-    .eq("account_id", account.id)
-    .eq("action", "buy")
-    .eq("status", "resting")
-    .overrideTypes<{ price: number; quantity: number; filled_quantity: number }[], { merge: false }>();
+  if (!account) return null;
 
   const startingCash = account.starting_cash ?? 10_000;
   const positionsValue = portfolio.summary.positionsValue;

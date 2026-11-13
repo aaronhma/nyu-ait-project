@@ -11,9 +11,9 @@ import { dashboardWatchlist } from "@/lib/dashboard";
 import { formatDay, formatMoney, formatPnl } from "@/lib/markets/format";
 import { VENUE_LABELS } from "@/lib/markets/types";
 import { getOddsFormat } from "@/lib/odds";
-import { PLATFORM_OF, syncPaper } from "@/lib/trading/paper";
-import { loadPortfolio } from "@/lib/trading/portfolio";
-import { listWatchlists, loadRows } from "@/lib/watchlists/store";
+import { PLATFORM_OF } from "@/lib/trading/paper";
+import { loadSyncedPortfolio } from "@/lib/trading/portfolio";
+import { loadChosenWatchlist } from "@/lib/watchlists/store";
 
 export const dynamic = "force-dynamic";
 
@@ -28,13 +28,13 @@ export default async function DashboardPage() {
   const user = await getCurrentUser();
   if (!user) redirect("/login?next=/dashboard");
 
-  // Fill resting orders and pay out settled markets before showing the book.
-  await syncPaper(user.id);
   const odds = await getOddsFormat();
+  // All at once: none of the three waits on another.
   const [portfolio, watching, alerts] = await Promise.all([
-    // The tables here are compact, without pictures.
-    loadPortfolio(undefined, odds, { pictures: false }),
-    loadWatching(),
+    // Resting orders are filled and settled markets paid out before the book
+    // is shown. The tables here are compact, without pictures.
+    loadSyncedPortfolio(user.id, undefined, odds, { pictures: false }),
+    loadChosenWatchlist(dashboardWatchlist),
     loadAlerts(),
   ]);
   const fetchedAt = new Date().toISOString();
@@ -116,13 +116,6 @@ export default async function DashboardPage() {
       </div>
     </section>
   );
-}
-
-// The user's watchlists, and the rows of the one the dashboard shows.
-async function loadWatching() {
-  const lists = await listWatchlists();
-  const active = await dashboardWatchlist(lists);
-  return { lists, active, rows: active ? await loadRows(active.id) : [] };
 }
 
 function AccountCard({ title, tag, children }: { title: string; tag?: string; children: ReactNode }) {

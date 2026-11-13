@@ -64,8 +64,7 @@ export async function loadMostTraded(count: number) {
       .slice(0, count)
       .map(withLikeliest);
   });
-  // The front page waits less for scores than the board does.
-  return withKalshiScores(events, 1_500);
+  return withKalshiScores(events);
 }
 
 // Shows the likeliest open outcome, even a near-certain one, which the board

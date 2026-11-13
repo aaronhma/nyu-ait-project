@@ -2,7 +2,7 @@
 
 import { ArrowDown, ArrowRight, ArrowUp, Check, ChevronDown, CircleCheck, CircleX, ReceiptText, Share } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { EventHistory } from "@/components/event-history";
 import { HeldBadge, heldLabel } from "@/components/held";
 import { GameCenter, Scoreboard, useLiveGame } from "@/components/live-game";
@@ -37,9 +37,6 @@ import type { EventWatch } from "@/lib/watchlists/store";
 const ring = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
 const MAX_LINES = 4;
 const FIRST_ROWS = 8;
-// How the header shrinks and grows back as it pins under the nav bar.
-const MORPH_MS = 300;
-const morph = "duration-300 ease-out motion-reduce:transition-none";
 
 export function EventDetail({
   initial,
@@ -259,6 +256,11 @@ function openFirst(contracts: Contract[]) {
   return [...contracts.filter((contract) => contract.open), ...contracts.filter((contract) => !contract.open)];
 }
 
+// What the header's pieces shrink to as it collapses: a size-10 picture beside
+// an 18px title on one 40px line, as the bar has always been.
+const BAR = { image: "2.5rem", title: "1.125rem", leading: "2.5rem", gap: "0.75rem" };
+const between = (from: string, to: string) => `calc(${from} - var(--collapse) * (${from} - ${to}))`;
+
 function Header({
   event,
   at,
@@ -272,161 +274,229 @@ function Header({
   watch: ReturnType<typeof useEventWatch> | null;
   selected: Contract;
 }) {
-  const { header, panel, compact, room } = useCompactHeader();
-  // Rows that fold away as the header shrinks. The negative margin and padding
-  // leave room for the breadcrumb link's focus ring inside the clipped row.
-  const fold = `grid transition-[grid-template-rows,opacity,margin] ${morph} ${
-    compact ? "grid-rows-[0fr] opacity-0" : "grid-rows-[1fr]"
-  }`;
+  const { header, panel, title, actions, crumbs, details } = useCollapse();
+  // Rows that fold away as the header collapses. --fold runs from 1fr to 0fr,
+  // which takes a row from its own height to none, and it fades as it goes.
+  const fold = { gridTemplateRows: "var(--fold)", opacity: "calc(1 - var(--collapse) * 3)" };
 
   return (
+    // One header, the same picture and title throughout. As the page scrolls it
+    // under the nav bar it pins there, and --collapse goes from 0 to 1 with the
+    // scroll: every size below is worked out from it, so the header is as far
+    // collapsed as the page is scrolled, and stops halfway if the scroll does.
+    //
+    // It keeps its full height in the layout while its panel shrinks, so the
+    // page below never moves. Only the panel takes the pointer, and the page
+    // shows through under it.
     <header
       ref={header}
-      // While shrunk it keeps its full height in the layout, so only the bar
-      // takes the pointer and the page shows through below it. Its backdrop
-      // runs to the window's edges on phones, and spans the left column beside
-      // the ticket's rail.
-      style={room == null ? undefined : { minHeight: room }}
-      className="pointer-events-none sticky top-[var(--nav-height)] z-20"
+      style={{ "--collapse": 0, "--fold": "1fr" } as CSSProperties}
+      className="group pointer-events-none sticky top-[var(--nav-height)] z-20"
     >
       <div
         ref={panel}
-        className={`pointer-events-auto relative flex justify-between transition-[padding,gap] ${morph} before:absolute before:-inset-x-4 before:inset-y-0 before:-z-10 before:border-b sm:before:-inset-x-6 lg:before:inset-x-0 before:bg-canvas before:transition-[border-color] before:duration-300 motion-reduce:before:transition-none ${
-          compact
-            ? "items-center gap-x-4 py-3 before:border-line"
-            : "flex-wrap items-start gap-x-8 gap-y-4 before:border-transparent"
-        }`}
+        style={
+          {
+            paddingBlock: "calc(var(--collapse) * 0.75rem)",
+            "--now-image": between("var(--image)", BAR.image),
+            "--now-radius": between("0.75rem", "0.5rem"),
+            "--now-title": between("var(--title)", BAR.title),
+            "--now-leading": between("var(--leading)", BAR.leading),
+            "--now-gap": between("var(--gap)", BAR.gap),
+          } as CSSProperties
+        }
+        className="pointer-events-auto relative [--gap:1rem] [--image:4rem] [--leading:2.25rem] [--title:1.875rem] sm:[--gap:1.25rem] sm:[--image:5rem] sm:[--leading:2.5rem] sm:[--title:2.25rem]"
       >
-        <div className="min-w-0 max-w-4xl grow">
-          <div inert={compact} className={`${fold} ${compact ? "" : "-mt-1"}`}>
-            <div className="-mx-1 min-h-0 overflow-hidden px-1">
-              <nav
-                aria-label="Breadcrumb"
-                className="flex flex-wrap items-center gap-x-2 gap-y-1 pt-1 pb-3 text-xs font-medium tracking-wider text-muted uppercase"
-              >
-                <Link href="/markets" className={`rounded-sm hover:text-ink ${ring}`}>
-                  Markets
-                </Link>
-                <span aria-hidden className="text-line">
-                  /
-                </span>
-                <span>{event.category}</span>
-                {event.series && (
-                  <>
-                    <span aria-hidden className="text-line">
-                      /
-                    </span>
-                    <span className="num normal-case tracking-normal">{event.series}</span>
-                  </>
-                )}
-              </nav>
-            </div>
+        {/* The backdrop runs to the window's edges on phones, and spans the
+            left column beside the ticket's rail. Its bottom edge shows once
+            the header is nearly a bar. */}
+        <span
+          aria-hidden
+          style={{
+            borderColor: "color-mix(in srgb, var(--color-line) calc(max(0, var(--collapse) - 0.7) * 333%), transparent)",
+          }}
+          className="absolute -inset-x-4 inset-y-0 -z-10 border-b bg-canvas sm:-inset-x-6 lg:inset-x-0"
+        />
+
+        {/* The negative margin and padding leave room for the breadcrumb
+            link's focus ring inside the clipped row. */}
+        <div ref={crumbs} style={{ ...fold, marginTop: "calc((var(--collapse) - 1) * 0.25rem)" }} className="grid">
+          <div className="-mx-1 min-h-0 overflow-hidden px-1">
+            <nav
+              aria-label="Breadcrumb"
+              // As tall as the buttons beside it, which sit in this row's right end.
+              className="flex min-h-9 flex-wrap items-center gap-x-2 gap-y-1 pt-1 pb-3 text-xs font-medium tracking-wider text-muted uppercase"
+            >
+              <Link href="/markets" className={`rounded-sm hover:text-ink ${ring}`}>
+                Markets
+              </Link>
+              <span aria-hidden className="text-line">
+                /
+              </span>
+              <span>{event.category}</span>
+              {event.series && (
+                <>
+                  <span aria-hidden className="text-line">
+                    /
+                  </span>
+                  <span className="num normal-case tracking-normal">{event.series}</span>
+                </>
+              )}
+            </nav>
           </div>
-          <div className={`flex items-start transition-[gap] ${morph} ${compact ? "gap-3" : "gap-4 sm:gap-5"}`}>
-            <EventImage
-              event={event}
-              className={`transition-[width,height,border-radius] ${morph} ${
-                compact ? "size-10 rounded-lg" : "size-16 rounded-xl sm:size-20"
-              }`}
-            />
-            <div className="min-w-0">
-              {/* Shrunk, its line is as tall as the picture beside it, so the two center. */}
-              <h1
-                className={`font-semibold tracking-tight transition-[font-size,line-height] ${morph} ${
-                  compact ? "truncate text-lg leading-10" : "text-3xl text-balance sm:text-4xl"
-                }`}
-              >
-                {event.title}
-              </h1>
-              <div inert={compact} className={fold}>
-                <div className="min-h-0 overflow-hidden">
-                  <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-3 text-sm text-muted">
-                    <VenueBadge platform={event.platform} />
-                    <span className={`flex items-center gap-1.5 ${event.open ? "text-bid" : ""}`}>
-                      <span aria-hidden className={`size-1.5 rounded-full ${event.open ? "bg-bid" : "bg-muted"}`} />
-                      {event.open
-                        ? "Open"
-                        : event.contracts.some((contract) => contract.settlement != null)
-                          ? "Resolved"
-                          : "Closed"}
+        </div>
+
+        <div style={{ gap: "var(--now-gap)" }} className="flex items-start">
+          <EventImage event={event} className="size-(--now-image) rounded-(--now-radius)" />
+          {/* As the title rises beside the buttons, its lines stop short of
+              them: the room they need opens up with the collapse, and until a
+              line has moved out of the way its end fades under them. */}
+          <div
+            style={{
+              paddingRight: "calc(var(--collapse) * (var(--actions, 0px) + 1rem))",
+              maskImage:
+                "linear-gradient(to right, #000 calc(100% - var(--actions, 0px) - 2.5rem), rgb(0 0 0 / calc(1 - clamp(0, (var(--collapse) - 0.15) * 4, 1))) calc(100% - var(--actions, 0px) - 1rem))",
+            }}
+            className="min-w-0 flex-1"
+          >
+            {/* It shrinks to one line. A title too long for the bar loses its
+                lower lines over the last of the collapse, and ends in an ellipsis. */}
+            <h1
+              ref={title}
+              style={{
+                fontSize: "var(--now-title)",
+                lineHeight: "var(--now-leading)",
+                maxHeight:
+                  "calc(var(--now-leading) * (1 + (var(--title-lines, 8) - 1) * clamp(0, (1 - var(--collapse)) * 2.5, 1)))",
+                maskImage:
+                  "linear-gradient(to bottom, #000 calc(100% - clamp(0, (var(--collapse) - 0.5) * 2, 1) * 0.75rem), transparent)",
+              }}
+              className="overflow-hidden font-semibold tracking-tight text-balance group-data-[collapsed]:truncate"
+            >
+              {event.title}
+            </h1>
+            <div ref={details} style={fold} className="grid">
+              <div className="min-h-0 overflow-hidden">
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-3 text-sm text-muted">
+                  <VenueBadge platform={event.platform} />
+                  <span className={`flex items-center gap-1.5 ${event.open ? "text-bid" : ""}`}>
+                    <span aria-hidden className={`size-1.5 rounded-full ${event.open ? "bg-bid" : "bg-muted"}`} />
+                    {event.open
+                      ? "Open"
+                      : event.contracts.some((contract) => contract.settlement != null)
+                        ? "Resolved"
+                        : "Closed"}
+                  </span>
+                  {event.closeTime && (
+                    <span>
+                      Closes <span className="text-ink">{formatWhen(event.closeTime)} ET</span>
                     </span>
-                    {event.closeTime && (
-                      <span>
-                        Closes <span className="text-ink">{formatWhen(event.closeTime)} ET</span>
-                      </span>
-                    )}
-                    <span className="flex items-center gap-1.5">
-                      <span
-                        aria-hidden
-                        className={`size-1.5 rounded-full ${stale ? "bg-ask" : "bg-bid motion-safe:animate-pulse"}`}
-                      />
-                      {stale ? "Refresh failed, retrying" : "Live"} <span className="num">{formatClock(at)}</span>
-                    </span>
-                  </div>
+                  )}
+                  <span className="flex items-center gap-1.5">
+                    <span
+                      aria-hidden
+                      className={`size-1.5 rounded-full ${stale ? "bg-ask" : "bg-bid motion-safe:animate-pulse"}`}
+                    />
+                    {stale ? "Refresh failed, retrying" : "Live"} <span className="num">{formatClock(at)}</span>
+                  </span>
                 </div>
               </div>
             </div>
           </div>
         </div>
-        <div className="flex shrink-0 items-center gap-2">
-          {watch && <WatchMenu contract={selected} watch={watch} labeled compact={compact} />}
-          <ShareButton compact={compact} />
+
+        {/* The buttons hold the top right corner throughout: beside the
+            breadcrumb while the header is open, beside the title once it is a
+            bar. They only settle a few pixels lower, to the bar's middle. */}
+        <div
+          ref={actions}
+          style={{ top: "calc(var(--collapse) * 0.875rem)" }}
+          className="absolute right-0 z-10 flex items-center gap-2"
+        >
+          {watch && <WatchMenu contract={selected} watch={watch} labeled compact />}
+          <ShareButton compact />
         </div>
       </div>
     </header>
   );
 }
 
-// Once the page scrolls the header to the nav bar, it pins there and shrinks
-// to one line. It holds its full height in the layout until it has grown back,
-// so the page below never moves as it changes size.
-function useCompactHeader() {
+// How far the page has scrolled the header under the nav bar: 0 with all of
+// it showing, 1 once it is down to its bar.
+//
+// The number is written straight to the header's --collapse on every frame,
+// and its styles are computed from it, so nothing renders in React while the
+// page scrolls. The rest is measured with the header held open: its full
+// height, which it keeps in the layout, how many lines the title takes, and
+// how wide the buttons are.
+function useCollapse() {
   const header = useRef<HTMLElement>(null);
   const panel = useRef<HTMLDivElement>(null);
-  const [compact, setCompact] = useState(false);
-  // The full header's height, held while it is shrunk or growing back.
-  const [room, setRoom] = useState<number | null>(null);
+  const title = useRef<HTMLHeadingElement>(null);
+  const actions = useRef<HTMLDivElement>(null);
+  const crumbs = useRef<HTMLDivElement>(null);
+  const details = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    let pinned = false;
     let frame = 0;
-    let timer = 0;
+    // How far the page scrolls while the header collapses: its height less the bar's.
+    let travel = 1;
 
-    function check() {
+    function apply(collapse: number) {
+      const node = header.current;
+      if (!node) return;
+      node.style.setProperty("--collapse", collapse.toFixed(3));
+      node.style.setProperty("--fold", `${(1 - collapse).toFixed(3)}fr`);
+      // One line and an ellipsis, once it is a bar.
+      node.toggleAttribute("data-collapsed", collapse > 0.98);
+      // Rows that have faded out are out of the keyboard's way too.
+      for (const row of [crumbs.current, details.current]) if (row) row.inert = collapse > 0.34;
+    }
+
+    function update() {
       frame = 0;
       const node = header.current;
-      const body = panel.current;
-      if (!node?.parentElement || !body) return;
-      // Pinned once it sits lower than its own place at the top of the page.
-      const next = node.getBoundingClientRect().top - node.parentElement.getBoundingClientRect().top > 1;
-      if (next === pinned) return;
-      pinned = next;
-      window.clearTimeout(timer);
-      if (next) {
-        // Measured before it shrinks. Already held if it was still growing back.
-        const full = body.offsetHeight;
-        setRoom((held) => held ?? full);
-      } else {
-        timer = window.setTimeout(() => setRoom(null), MORPH_MS + 50);
-      }
-      setCompact(next);
-    }
-    function schedule() {
-      if (!frame) frame = requestAnimationFrame(check);
+      if (!node?.parentElement) return;
+      // Pinned, it sits lower than its own place at the top of the page, by as
+      // much as the page has scrolled past it.
+      const gone = node.getBoundingClientRect().top - node.parentElement.getBoundingClientRect().top;
+      apply(Math.min(1, Math.max(0, gone / travel)));
     }
 
-    check();
+    function measure() {
+      const node = header.current;
+      const body = panel.current;
+      const heading = title.current;
+      if (!node || !body || !heading) return;
+      apply(0);
+      // Without the last count, which would clip a title that now takes more lines.
+      node.style.removeProperty("--title-lines");
+      const full = body.offsetHeight;
+      const lines = Math.max(1, Math.round(heading.offsetHeight / parseFloat(getComputedStyle(heading).lineHeight)));
+      apply(1);
+      travel = Math.max(1, full - body.offsetHeight);
+      node.style.minHeight = `${full}px`;
+      node.style.setProperty("--title-lines", String(lines));
+      node.style.setProperty("--actions", `${actions.current?.offsetWidth ?? 0}px`);
+      update();
+    }
+    function schedule() {
+      if (!frame) frame = requestAnimationFrame(update);
+    }
+
+    measure();
+    // The title wraps differently once the web font is in, and at another width.
+    void document.fonts?.ready.then(measure);
     window.addEventListener("scroll", schedule, { passive: true });
-    window.addEventListener("resize", schedule);
+    window.addEventListener("resize", measure);
     return () => {
       window.removeEventListener("scroll", schedule);
-      window.removeEventListener("resize", schedule);
+      window.removeEventListener("resize", measure);
       cancelAnimationFrame(frame);
-      window.clearTimeout(timer);
     };
   }, []);
 
-  return { header, panel, compact, room };
+  return { header, panel, title, actions, crumbs, details };
 }
 
 function ShareButton({ compact = false }: { compact?: boolean }) {

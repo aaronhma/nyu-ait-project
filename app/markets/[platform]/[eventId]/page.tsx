@@ -5,6 +5,8 @@ import { EventDetail } from "@/components/event-detail";
 import { getCurrentUser } from "@/lib/auth";
 import { loadGameWithin } from "@/lib/markets/live";
 import { loadEvent } from "@/lib/markets/load";
+import { isPlatform } from "@/lib/markets/query";
+import type { ListedEvent, Platform } from "@/lib/markets/types";
 import { getOddsFormat } from "@/lib/odds";
 import { loadEventHistory, loadTradingContext } from "@/lib/trading/portfolio";
 import { loadEventWatch } from "@/lib/watchlists/store";
@@ -17,6 +19,22 @@ type Props = {
   searchParams: Promise<{ outcome?: string; side?: string }>;
 };
 
+// The signed-in user's side of an event page: their cash and holdings for the
+// order ticket, which watchlists the event is on, and what they have traded
+// in it. One round trip to the database, all at once.
+async function loadMine(platform: Platform, eventId: string, listed: Promise<ListedEvent | null>) {
+  const user = await getCurrentUser();
+  if (!user) return { user, trading: null, watch: null, history: [] };
+  const [trading, watch, history] = await Promise.all([
+    loadTradingContext(platform, eventId),
+    loadEventWatch(platform, eventId),
+    getOddsFormat()
+      .then((odds) => loadEventHistory(platform, eventId, listed, odds))
+      .catch(() => []),
+  ]);
+  return { user, trading, watch, history };
+}
+
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { platform, eventId } = await params;
   const event = await loadEvent(platform, eventId).catch(() => null);
@@ -26,7 +44,14 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 export default async function MarketEventPage({ params, searchParams }: Props) {
   const wanted = await searchParams;
   const { platform, eventId } = await params;
-  const event = await loadEvent(platform, eventId).catch(() => "unavailable" as const);
+  const loading = loadEvent(platform, eventId);
+  // What the page shows of the user's own is asked for while the exchange
+  // answers, not after: the URL already says which event it is about.
+  const listed = loading.catch(() => null);
+  const mine = isPlatform(platform) ? loadMine(platform, eventId, listed) : null;
+  // Read below, or not at all when there is no such event.
+  mine?.catch(() => {});
+  const event = await loading.catch(() => "unavailable" as const);
 
   if (event === "unavailable") {
     return (
@@ -45,14 +70,15 @@ export default async function MarketEventPage({ params, searchParams }: Props) {
 
   if (!event) notFound();
 
-  const user = await getCurrentUser();
-  const [trading, watch, history, game] = await Promise.all([
-    user ? loadTradingContext(event.platform, event.eventId) : null,
-    user ? loadEventWatch(event.platform, event.eventId) : null,
-    user ? getOddsFormat().then((odds) => loadEventHistory(event, odds)).catch(() => []) : [],
+  const [first, game] = await Promise.all([
+    mine,
     // A slow feed does not hold up the page. The scoreboard then fills in.
-    loadGameWithin(event, 1_500),
+    loadGameWithin(event, 400),
   ]);
+  // The exchange spells the id its own way. Asked for by any other spelling,
+  // the user's rows are looked up again under the one they are saved by.
+  const { user, trading, watch, history } =
+    first && event.eventId === eventId ? first : await loadMine(event.platform, event.eventId, Promise.resolve(event));
 
   return (
     <section className="py-6">

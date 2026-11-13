@@ -7,7 +7,6 @@ import { getCurrentUser } from "@/lib/auth";
 import { formatCount, formatMoney, formatPnl } from "@/lib/markets/format";
 import { getOddsFormat } from "@/lib/odds";
 import { hasSupabaseSecret } from "@/lib/supabase/env";
-import { syncPaper } from "@/lib/trading/paper";
 import { loadPaperAccount } from "@/lib/trading/portfolio";
 
 export const dynamic = "force-dynamic";
@@ -20,9 +19,7 @@ export default async function AccountsPage() {
   const user = await getCurrentUser();
   if (!user) redirect("/login?next=/accounts");
 
-  // Fill resting orders and pay out settled markets first, so the numbers are current.
-  await syncPaper(user.id);
-  const account = await loadPaperAccount(await getOddsFormat());
+  const account = await loadPaperAccount(user.id, await getOddsFormat());
 
   return (
     <section className="py-2">

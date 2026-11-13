@@ -7,8 +7,7 @@ import { getCurrentUser } from "@/lib/auth";
 import { formatCount, formatMoney, formatPnl } from "@/lib/markets/format";
 import { getOddsFormat } from "@/lib/odds";
 import { hasSupabaseSecret } from "@/lib/supabase/env";
-import { syncPaper } from "@/lib/trading/paper";
-import { loadPortfolio, type TrackRecord } from "@/lib/trading/portfolio";
+import { loadSyncedPortfolio, type TrackRecord } from "@/lib/trading/portfolio";
 
 export const dynamic = "force-dynamic";
 
@@ -22,11 +21,10 @@ export default async function PortfolioPage({
   const user = await getCurrentUser();
   if (!user) redirect("/login?next=/portfolio");
 
-  // Fill resting orders and pay out settled markets before showing the book.
-  await syncPaper(user.id);
   const { account } = await searchParams;
   const odds = await getOddsFormat();
-  const portfolio = await loadPortfolio(typeof account === "string" ? account : undefined, odds);
+  // Resting orders are filled and settled markets paid out before the book is shown.
+  const portfolio = await loadSyncedPortfolio(user.id, typeof account === "string" ? account : undefined, odds);
   const { summary, record, positions, openOrders } = portfolio;
   const tabs = [{ id: null, label: "All accounts" }, ...portfolio.accounts];
   // Which account a row belongs to only matters when several are shown together.

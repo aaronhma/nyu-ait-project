@@ -56,7 +56,9 @@ export function loadGameWithin(event: ListedEvent, waitMs: number): Promise<Live
 // Each Kalshi game's score on its events, waiting at most `waitMs`. Polymarket
 // events carry theirs already. A slow feed leaves the board without Kalshi
 // scores for one refresh, and its lookups still finish and warm the caches.
-export async function withKalshiScores(events: ListedEvent[], waitMs = 2_500): Promise<ListedEvent[]> {
+// The wait is short: scores are a bonus, and a page held up for them feels
+// broken long before they arrive.
+export async function withKalshiScores(events: ListedEvent[], waitMs = 500): Promise<ListedEvent[]> {
   const ids = [...new Set(events.flatMap((event) => (event.platform === "kalshi" && event.game ? [event.game.id] : [])))];
   if (ids.length === 0) return events;
   const scores = await within(waitMs, kalshiScores(ids)).catch(() => null);

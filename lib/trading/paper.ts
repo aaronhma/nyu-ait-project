@@ -176,8 +176,10 @@ export async function resetPaperAccount(userId: string, accountId: unknown): Pro
   return { error: "The account could not be reset. Try again." };
 }
 
-export async function syncPaper(userId: string) {
-  if (!hasSupabaseSecret()) return;
+// Resolves to whether anything changed, so a caller that read the book while
+// this ran knows to read it again.
+export async function syncPaper(userId: string): Promise<boolean> {
+  if (!hasSupabaseSecret()) return false;
   const supabase = await createClient();
   const [{ data: resting }, { data: held }] = await Promise.all([
     supabase
@@ -195,13 +197,16 @@ export async function syncPaper(userId: string) {
   const markets = [...orders, ...(held ?? [])].map((row) => row.market);
   const contracts = await liveContracts(markets);
   const admin = createAdminClient();
+  let changed = false;
 
   for (const [marketId, { contract, platform }] of contracts) {
     const waiting = orders.filter((order) => order.market.id === marketId);
     if (contract.settlement != null) {
+      changed = true;
       await admin.rpc("paper_settle_market", { p_market: marketId, p_yes_price: contract.settlement });
     } else if (!contract.open) {
       if (waiting.length === 0) continue;
+      changed = true;
       await admin
         .from("orders")
         .update({ status: "canceled", reject_reason: "The market closed." })
@@ -212,10 +217,12 @@ export async function syncPaper(userId: string) {
         if (!reaches(order.action, fillPrice(contract, order.action, order.side), order.price)) continue;
         // A resting order fills at its own limit, as a maker.
         const fee = tradingFee(platform, order.quantity, order.price, true);
+        changed = true;
         await admin.rpc("paper_fill_resting", { p_order: order.id, p_price: order.price, p_fee: fee });
       }
     }
   }
+  return changed;
 }
 
 // Live quotes for stored markets, one exchange request per event.

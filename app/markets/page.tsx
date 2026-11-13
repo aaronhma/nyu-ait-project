@@ -3,8 +3,8 @@ import { MarketsBoard } from "@/components/markets-board";
 import { getCurrentUser } from "@/lib/auth";
 import { loadBoard } from "@/lib/markets/load";
 import { parseBoardQuery } from "@/lib/markets/query";
-import { loadBoardHoldings } from "@/lib/trading/portfolio";
-import { loadBoardWatch } from "@/lib/watchlists/store";
+import { loadBoardHoldings, type BoardHolding } from "@/lib/trading/portfolio";
+import { loadBoardWatch, type BoardWatch } from "@/lib/watchlists/store";
 
 export const dynamic = "force-dynamic";
 
@@ -12,6 +12,13 @@ export const metadata: Metadata = {
   title: "Markets - Polytrading",
   description: "Live Kalshi and Polymarket event contracts.",
 };
+
+// The signed-in user's watchlists and positions, which mark their rows on the board.
+async function loadMine(): Promise<{ watch: BoardWatch | null; holdings: BoardHolding[] }> {
+  if (!(await getCurrentUser())) return { watch: null, holdings: [] };
+  const [watch, holdings] = await Promise.all([loadBoardWatch().catch(() => null), loadBoardHoldings().catch(() => [])]);
+  return { watch, holdings };
+}
 
 export default async function MarketsPage({
   searchParams,
@@ -22,11 +29,9 @@ export default async function MarketsPage({
   const query = parseBoardQuery(
     Object.fromEntries(Object.entries(raw).map(([key, value]) => [key, Array.isArray(value) ? value[0] : value])),
   );
-  const [board, user] = await Promise.all([loadBoard(query), getCurrentUser()]);
-  // Visitors have no watchlists or positions, so their rows get no watch button or tickets.
-  const [watch, holdings] = user
-    ? await Promise.all([loadBoardWatch().catch(() => null), loadBoardHoldings().catch(() => [])])
-    : [null, []];
+  // The user's watchlists and positions are asked for while the exchanges
+  // answer. Visitors have neither, so their rows get no watch button or tickets.
+  const [board, { watch, holdings }] = await Promise.all([loadBoard(query), loadMine()]);
 
   return (
     <section className="py-2">
