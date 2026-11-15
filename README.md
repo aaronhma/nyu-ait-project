@@ -7,9 +7,6 @@
 > [!NOTE]
 > I received approval from Professor Versoza to use Next.js and Supabase on Thursday, November 5, 2026.
 
-> [!WARNING]
-> The website has major bugs and UI glitches, so do not replace your current Kalshi/Polymarket.us setup with Polytrading yet. Also, all user data will be deleted in the next database update. The goal for Milestone 3 is to fully develop all features and fix most bugs and UI problems.
-
 ## Overview
 
 Prediction markets like [Kalshi](https://kalshi.com/) and [Polymarket](https://polymarket.us/) (founded by an NYU dropout!) show real-time polls of real-world events, backed by real traders with capital. Prediction markets help analysts and key stakeholders in today's world have additional insights in their decision making with participants with skin in the game.
@@ -20,7 +17,6 @@ Key features that will level up your trading:
 
 - **Advanced charting**: Institutional-level price charts
 - **Live order book & advanced charting**: Advanced live order book data with recent trades
-- **Clean Live Chat**: Hide GIFs, emojis, and traders with no skin in the game from appearing in the live chat
 - **Side-by-side comparisons**: Compare substantially similar event contracts on both platforms side-by-side, helping you find arbitrage opportunities quicker and automatically (coming soon!)
 - **Watchlists**: Create watchlists to save events you want to keep an eye on, but don't want to trade just yet
 - **Price alerts**: Get notified when the price of an event contract hits your target

@@ -119,6 +119,89 @@ html.auth-sent .auth-email-step {
   }
 }
 
+/* A sideways strip of cards (components/strip.tsx). Its cards fade out toward
+   the window's edges, over --fade, but only on a side with cards hidden past
+   it: [data-start] and [data-end] mark a side with none. The two widths are
+   registered as lengths, so they can ease in and out as the strip scrolls. */
+@property --fade-left {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --fade-right {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+.strip-fade {
+  --fade-left: var(--fade);
+  --fade-right: var(--fade);
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    #000 var(--fade-left),
+    #000 calc(100% - var(--fade-right)),
+    transparent
+  );
+  transition:
+    --fade-left 200ms,
+    --fade-right 200ms;
+
+  &[data-start] {
+    --fade-left: 0px;
+  }
+  &[data-end] {
+    --fade-right: 0px;
+  }
+}
+
+/* The blur laid over each edge of the strip: strongest at the window's edge,
+   gone by the time it reaches the cards in full view, and feathered at its
+   top and bottom so it leaves no line across the page behind. */
+.strip-blur {
+  mask-image: linear-gradient(to right, #000, transparent),
+    linear-gradient(to bottom, transparent, #000 1.5rem, #000 calc(100% - 1.5rem), transparent);
+  mask-composite: intersect;
+}
+
+/* The rays that rise from the foot of the window as a page nears its end
+   (components/footer-rays.tsx), which sets --risen from 0 to 1 over the last
+   stretch of scrolling. Each bar runs through the colors of the rays on
+   dacc.club, from the dark at its foot, through blue, white, yellow, red and
+   magenta, to nothing at its tip. They are fainter on the light theme, as
+   there. The blur is finer on a phone, where the bars are thin. */
+.footer-rays {
+  --strength: 0.3;
+  scale: 1 var(--risen, 0);
+  transform-origin: bottom;
+  opacity: var(--strength);
+  filter: blur(clamp(6px, 1.4vw, 18px));
+
+  & > span {
+    background: linear-gradient(
+      to top,
+      #340b05,
+      #0358f7 18.27%,
+      #5092c7 28.37%,
+      #e1ecfe 41.35%,
+      #ffd400 58.66%,
+      #fa3d1d 68.27%,
+      #fd02f5 80.29%,
+      rgb(255 192 253 / 0)
+    );
+  }
+
+  /* For readers who asked for less motion, the rays fade in where they
+     stand, rather than grow. */
+  @media (prefers-reduced-motion: reduce) {
+    scale: none;
+    opacity: calc(var(--risen, 0) * var(--strength));
+  }
+}
+.dark .footer-rays {
+  --strength: 0.45;
+}
+
 /* An open modal dialog keeps the page behind it still. */
 html:has(dialog:modal) {
   overflow: hidden;

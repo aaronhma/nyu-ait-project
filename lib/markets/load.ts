@@ -50,9 +50,8 @@ export function loadBoard(query: BoardQuery) {
   return cached(key, 12_000, () => fetchBoard(query));
 }
 
-// Kalshi's busiest open events by 24-hour volume. Its search lists events by
-// trending, not volume, so this sorts a large page itself. Polymarket US
-// reports only lifetime volume, so it cannot be ranked by what trades now.
+// Kalshi's busiest open events by 24-hour volume, busiest first. Its search
+// lists events by trending, not volume, so this sorts a large page itself.
 // Games carry their live scores, which are fetched apart from the list's
 // longer cache so they stay current.
 export async function loadMostTraded(count: number) {
@@ -65,6 +64,26 @@ export async function loadMostTraded(count: number) {
       .map(withLikeliest);
   });
   return withKalshiScores(events);
+}
+
+// Polymarket US's busiest open events, busiest first. It publishes the order
+// but no volume figures, and ranks by all-time volume, not the last day's:
+// the nearest it has to what trades now. A few extra are asked for, in case
+// some are closed. Its events carry their games' scores already.
+export function loadPolymarketMostTraded(count: number) {
+  return cached(`polymarket-most-traded:${count}`, 30_000, async () => {
+    const payload = await getJson(`${POLY_GATEWAY}/v1/events`, {
+      limit: String(count + 4),
+      active: "true",
+      closed: "false",
+      orderBy: "volume",
+      orderDirection: "desc",
+    });
+    return parsePolymarketList(payload)
+      .filter((event) => event.open)
+      .slice(0, count)
+      .map(withLikeliest);
+  });
 }
 
 // Shows the likeliest open outcome, even a near-certain one, which the board
