@@ -114,6 +114,29 @@ export function sortAlerts(rows: AlertRow[]) {
   return [...rows].sort((left, right) => RANK[left.status] - RANK[right.status] || when(right) - when(left));
 }
 
+// A short list's alerts, on the dashboard and under the nav bar's bell: the
+// ones that went off, then the ones still waiting. Expired ones are left to
+// the alerts page.
+export function headlineAlerts(rows: AlertRow[]) {
+  return [...rows.filter((row) => row.status === "triggered"), ...rows.filter((row) => row.status === "active")];
+}
+
+// When the latest alert went off, in milliseconds, or 0 when none has. The
+// bell keeps this as how far the reader has seen. It is the server's clock on
+// both sides of the comparison, so a browser's wrong clock can't hide an alert.
+export function lastTriggered(rows: AlertRow[]) {
+  return Math.max(0, ...rows.map(triggeredTime));
+}
+
+// How many alerts went off after `seen`: the number on the bell.
+export function countUnseen(rows: AlertRow[], seen: number) {
+  return rows.filter((row) => triggeredTime(row) > seen).length;
+}
+
+function triggeredTime(row: AlertRow) {
+  return row.status === "triggered" ? Date.parse(row.triggeredAt ?? "") || 0 : 0;
+}
+
 // "Fed decision in December · Hold rates"
 export function alertName(row: Pick<AlertRow, "title" | "outcome">) {
   return row.outcome ? `${row.title} · ${row.outcome}` : row.title;

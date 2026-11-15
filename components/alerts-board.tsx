@@ -1,10 +1,11 @@
 "use client";
 
-import { ChevronDown, Search, X } from "lucide-react";
+import { Search, X } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useAlerts, useLevel, type NewAlert as AlertInput } from "@/components/alerts-provider";
 import { useOddsFormat } from "@/components/odds";
+import { Select, type SelectOption } from "@/components/select";
 import { VenueBadge } from "@/components/venue-badge";
 import {
   alertName,
@@ -27,6 +28,11 @@ const label = "text-xs font-medium tracking-wide text-muted uppercase";
 const button = `rounded-md border px-3 py-1 text-sm disabled:opacity-50 ${ring}`;
 const plainButton = `${button} border-line text-ink hover:border-accent`;
 const redButton = `${button} border-ask text-ask`;
+
+const CONDITIONS: SelectOption<AlertCondition>[] = (["above", "below"] as const).map((value) => ({
+  value,
+  label: `YES price ${CONDITION_TEXT[value].will}`,
+}));
 
 type Remove = (id: string) => Promise<string | null>;
 type Create = (alert: AlertInput) => Promise<string | null>;
@@ -143,21 +149,16 @@ function NewAlert({ create }: { create: Create }) {
         </div>
 
         <div className="grid gap-1.5">
-          <label htmlFor="alert-condition" className={label}>
+          <span id="alert-condition-label" className={label}>
             Condition
-          </label>
-          <div className="relative">
-            <select
-              id="alert-condition"
-              value={condition}
-              onChange={(change) => setCondition(change.target.value as AlertCondition)}
-              className={`${field} cursor-pointer appearance-none pr-8 hover:border-muted`}
-            >
-              <option value="above">YES price {CONDITION_TEXT.above.will}</option>
-              <option value="below">YES price {CONDITION_TEXT.below.will}</option>
-            </select>
-            <ChevronDown aria-hidden className="pointer-events-none absolute top-1/2 right-2.5 size-4 -translate-y-1/2 text-muted" />
-          </div>
+          </span>
+          <Select
+            labelledBy="alert-condition-label"
+            value={condition}
+            options={CONDITIONS}
+            onChange={setCondition}
+            className={`${field} hover:border-muted`}
+          />
         </div>
 
         <div className="grid gap-1.5">

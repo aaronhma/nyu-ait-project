@@ -3,10 +3,11 @@
 import { ArrowLeft, ChevronDown, CircleCheck, CircleX, Clock, Minus, Plus } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { placeOrder } from "@/app/trading/actions";
 import { anyPictured, OutcomeImage } from "@/components/market-image";
 import { useOddsFormat } from "@/components/odds";
+import { Select, type SelectOption } from "@/components/select";
 import { formatCents, formatChance, formatCount, formatMoney, formatOdds, formatWhen, limitUnit } from "@/lib/markets/format";
 import { chanceOf, resolutionOf } from "@/lib/markets/model";
 import { VENUE_LABELS, type Contract, type ListedEvent, type Platform } from "@/lib/markets/types";
@@ -33,6 +34,12 @@ const ring = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visib
 const secondary = `w-full rounded-md border border-line px-4 py-2.5 text-sm text-ink hover:border-muted ${ring}`;
 // A solid Yes or No button. White text clears 4.5:1 on both fills in both themes.
 export const sideFill = { yes: "bg-bid-fill text-white", no: "bg-ask-fill text-white" } as const;
+
+// How long a limit order waits.
+const EXPIRIES: SelectOption<"gtc" | "ioc">[] = [
+  { value: "gtc", label: "When canceled" },
+  { value: "ioc", label: "Fill now or cancel" },
+];
 
 // What another part of the page asks the ticket to load: a book level, a
 // Yes/No button on an outcome row, or Buy more / Sell on a position, which
@@ -74,6 +81,7 @@ export function OrderTicket({
   const { format } = useOddsFormat();
   const odds = (price: number | null) => formatOdds(price, format);
   const unit = limitUnit(format);
+  const expiresId = useId();
 
   const contract = tradable.find((item) => item.id === contractId) ?? tradable[0];
 
@@ -267,21 +275,15 @@ export function OrderTicket({
           )}
           <div className="min-w-0 flex-1">
             {tradable.length > 1 ? (
-              <label className="relative block">
-                <span className="sr-only">Outcome</span>
-                <select
-                  value={contract.id}
-                  onChange={(change) => onContractChange(change.target.value)}
-                  className={`w-full cursor-pointer appearance-none truncate rounded-md bg-transparent py-1 pr-7 text-base font-semibold text-ink hover:bg-canvas ${ring}`}
-                >
-                  {tradable.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.label}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown aria-hidden className="pointer-events-none absolute top-1/2 right-1 size-4 -translate-y-1/2 text-muted" />
-              </label>
+              // Pulled left by its own padding: the name stays in line with
+              // the text under it, and the hover color has room around it.
+              <Select
+                label="Outcome"
+                value={contract.id}
+                options={tradable.map((item) => ({ value: item.id, label: item.label }))}
+                onChange={onContractChange}
+                className={`-ml-2 w-[calc(100%+0.5rem)] rounded-md py-1 pr-1 pl-2 text-base font-semibold text-ink hover:bg-canvas ${ring}`}
+              />
             ) : (
               <p className="truncate py-1 text-base font-semibold">{contract.label}</p>
             )}
@@ -427,17 +429,20 @@ export function OrderTicket({
                 className={`num ${field}`}
               />
             </label>
-            <label className="grid gap-1 text-sm">
-              <span className="text-muted">Expires</span>
-              <select
+            <div className="grid gap-1 text-sm">
+              <span id={expiresId} className="text-muted">
+                Expires
+              </span>
+              {/* In the ticket's right column, so the list opens leftward from its edge. */}
+              <Select
+                labelledBy={expiresId}
                 value={timeInForce}
-                onChange={(change) => setTimeInForce(change.target.value as "gtc" | "ioc")}
+                options={EXPIRIES}
+                onChange={setTimeInForce}
                 className={field}
-              >
-                <option value="gtc">When canceled</option>
-                <option value="ioc">Fill now or cancel</option>
-              </select>
-            </label>
+                align="end"
+              />
+            </div>
           </div>
         )}
 

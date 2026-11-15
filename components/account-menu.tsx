@@ -16,9 +16,10 @@ import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { logout } from "@/app/auth/actions";
 import { APP_LINKS, isCurrentPage } from "@/components/app-links";
+import { usePortfolioValue } from "@/components/balance";
 import { Menu, MenuItem, MenuLink, MenuRadioItem, MenuSeparator, SubMenu } from "@/components/menu";
 import { useOddsFormat } from "@/components/odds";
-import type { OddsFormat } from "@/lib/markets/format";
+import { formatBalance, type OddsFormat } from "@/lib/markets/format";
 import { forgetPendingEmail } from "@/lib/pending-email";
 import { savedTheme, setTheme, type ThemeChoice } from "@/lib/theme";
 
@@ -37,6 +38,7 @@ const THEME_CHOICES: [ThemeChoice, string, LucideIcon][] = [
 export function AccountMenu({ name }: { name: string | null }) {
   const signedIn = name != null;
   const pathname = usePathname();
+  const value = usePortfolioValue();
 
   // Signed in, so any pending sign-in link is done.
   useEffect(() => {
@@ -53,7 +55,9 @@ export function AccountMenu({ name }: { name: string | null }) {
           : "rounded-md border border-line text-ink focus-visible:outline-accent"
       }`}
     >
-      {/* The pages the nav bar leaves out on small screens. Markets stays there. */}
+      {/* The pages the nav bar leaves out on small screens. Markets stays there.
+          Phones have no room for the balance in the bar either, so Portfolio
+          carries what it is worth. */}
       {signedIn && (
         <>
           {APP_LINKS.filter(({ href }) => href !== "/markets").map(({ href, label, icon }) => (
@@ -65,6 +69,9 @@ export function AccountMenu({ name }: { name: string | null }) {
               className="lg:hidden"
             >
               {label}
+              {href === "/portfolio" && value != null && (
+                <span className="num ml-auto text-xs text-muted sm:hidden">{formatBalance(value)}</span>
+              )}
             </MenuLink>
           ))}
           <MenuSeparator className="lg:hidden" />

@@ -72,6 +72,10 @@ html {
      around its size-10 picture. */
   --event-bar-height: 4rem;
   scroll-padding-top: var(--nav-height);
+  /* The page stops at its top and bottom. Otherwise a trackpad or a finger
+     drags it past them, and bare canvas shows above the nav bar and under the
+     footer. Sideways is left alone, so swiping back and forward still works. */
+  overscroll-behavior-y: none;
   background: var(--color-canvas);
   color: var(--color-ink);
 }

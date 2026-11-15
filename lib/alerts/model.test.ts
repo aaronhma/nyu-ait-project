@@ -1,5 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { alertName, alertPrice, crossed, judge, parseAlertRequest, sortAlerts, type AlertRow } from "./model";
+import {
+  alertName,
+  alertPrice,
+  countUnseen,
+  crossed,
+  headlineAlerts,
+  judge,
+  lastTriggered,
+  parseAlertRequest,
+  sortAlerts,
+  type AlertRow,
+} from "./model";
 
 const quote = (yesBid: number | null, yesAsk: number | null, last: number | null, settlement: number | null = null) => ({
   yesBid,
@@ -92,6 +103,31 @@ describe("listing alerts", () => {
       row("new", "active", "2026-11-12T10:00:00Z"),
     ]);
     expect(sorted.map((alert) => alert.id)).toEqual(["new", "old", "fired-late", "fired-early", "expired"]);
+  });
+
+  it("leads a short list with the ones that went off, and leaves expired ones out", () => {
+    const listed = headlineAlerts([
+      row("waiting", "active", "2026-11-12T10:00:00Z"),
+      row("fired", "triggered", "2026-11-02T10:00:00Z", "2026-11-12T08:00:00Z"),
+      row("expired", "canceled", "2026-11-10T10:00:00Z"),
+    ]);
+    expect(listed.map((alert) => alert.id)).toEqual(["fired", "waiting"]);
+  });
+
+  it("counts the alerts that went off since the bell was last opened", () => {
+    const rows = [
+      row("waiting", "active", "2026-11-12T10:00:00Z"),
+      // The database's timestamps end in +00:00, not Z.
+      row("fired-late", "triggered", "2026-11-02T10:00:00Z", "2026-11-12T08:00:00+00:00"),
+      row("fired-early", "triggered", "2026-11-09T10:00:00Z", "2026-11-11T08:00:00+00:00"),
+      row("expired", "canceled", "2026-11-10T10:00:00Z"),
+    ];
+    expect(countUnseen(rows, 0)).toBe(2);
+    expect(countUnseen(rows, Date.parse("2026-11-11T08:00:00Z"))).toBe(1);
+    // Opening the bell sees everything up to the latest trigger.
+    expect(lastTriggered(rows)).toBe(Date.parse("2026-11-12T08:00:00Z"));
+    expect(countUnseen(rows, lastTriggered(rows))).toBe(0);
+    expect(lastTriggered([])).toBe(0);
   });
 
   it("names an alert by its market and outcome", () => {

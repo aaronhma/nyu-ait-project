@@ -189,6 +189,14 @@ export function useAlerts(initial: AlertBook) {
   return { rows: current.rows, at: current.at, stale, create, remove };
 }
 
+// The alerts as last loaded, for the nav bar's bell, which comes with none of
+// its own. `rows` is null until the first load. Calling `watch` while they
+// are on screen keeps their prices fresh.
+export function useAlertBook() {
+  const { book, stale, watch } = useContext(AlertsContext);
+  return { rows: book?.rows ?? null, stale, watch };
+}
+
 // Formats an alert's level, and the price it is compared with. Like limit
 // prices, they read in cents or percent, never decimal odds, where "rises
 // above 1.54" would mean the price fell.

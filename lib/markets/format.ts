@@ -52,12 +52,25 @@ const SIGNED_USD = new Intl.NumberFormat("en-US", {
   currency: "USD",
   signDisplay: "exceptZero",
 });
+const COMPACT_USD = new Intl.NumberFormat("en-US", {
+  style: "currency",
+  currency: "USD",
+  notation: "compact",
+  maximumFractionDigits: 1,
+});
 const COUNT = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
 
 // "$10,694.90", "−$3.00"
 export function formatMoney(value: number | null): string {
   if (value == null || !Number.isFinite(value)) return "—";
   return USD.format(value).replace("-", "−");
+}
+
+// Money for a tight spot, like the nav bar: to the cent below $100,000, then
+// "$125.3K" and "$1.2M", so it never runs longer than "$99,999.99".
+export function formatBalance(value: number | null): string {
+  if (value == null || !Number.isFinite(value)) return "—";
+  return Math.abs(value) < 99_999.995 ? formatMoney(value) : COMPACT_USD.format(value).replace("-", "−");
 }
 
 // Gains and losses: "+$17.00", "−$4.10", and "$0.00" for anything under half a cent.

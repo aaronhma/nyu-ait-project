@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronDown, LayoutGrid, List, Search, X } from "lucide-react";
+import { LayoutGrid, List, Search, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -19,6 +19,7 @@ import { HeldBadge, heldLabel, HeldPicture } from "@/components/held";
 import { ScoreLine } from "@/components/live-game";
 import { anyPictured, EventImage, OutcomeImage } from "@/components/market-image";
 import { useOdds } from "@/components/odds";
+import { Select } from "@/components/select";
 import { VenueBadge } from "@/components/venue-badge";
 import { useEventWatch, WatchMenu } from "@/components/watch-menu";
 import { formatChance, formatClock, formatClose, formatVolume } from "@/lib/markets/format";
@@ -37,7 +38,6 @@ import {
   type Board,
   type BoardQuery,
   type ListedEvent,
-  type SortKey,
 } from "@/lib/markets/types";
 import type { BoardHolding } from "@/lib/trading/portfolio";
 import type { Side } from "@/lib/trading/pricing";
@@ -197,7 +197,10 @@ function Toolbar({ query }: { query: BoardQuery }) {
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
       const target = event.target as HTMLElement;
-      if (event.key !== "/" || target.closest("input, textarea, select, [contenteditable]")) return;
+      // Not while typing: in a field, or in an options picker, where keys find an option.
+      if (event.key !== "/" || target.closest("input, textarea, [contenteditable], [role='combobox'], [role='listbox']")) {
+        return;
+      }
       event.preventDefault();
       input.current?.focus();
     }
@@ -262,24 +265,14 @@ function Toolbar({ query }: { query: BoardQuery }) {
         ))}
       </Segmented>
 
-      <div className="relative">
-        <label className="sr-only" htmlFor="market-sort">
-          Sort by
-        </label>
-        <select
-          id="market-sort"
-          value={query.sort}
-          onChange={(event) => navigate(boardHref(query, { sort: event.target.value as SortKey }))}
-          className={`h-9 cursor-pointer appearance-none rounded-md border border-line bg-paper pr-8 pl-3 text-sm text-ink hover:border-muted ${focusRing}`}
-        >
-          {SORTS.map((sort) => (
-            <option key={sort} value={sort}>
-              {SORT_LABELS[sort]}
-            </option>
-          ))}
-        </select>
-        <ChevronDown aria-hidden className="pointer-events-none absolute top-1/2 right-2.5 size-4 -translate-y-1/2 text-muted" />
-      </div>
+      {/* Wide enough for the longest sort, so choosing one doesn't shift the controls beside it. */}
+      <Select
+        label="Sort by"
+        value={query.sort}
+        options={SORTS.map((sort) => ({ value: sort, label: SORT_LABELS[sort] }))}
+        onChange={(sort) => navigate(boardHref(query, { sort }))}
+        className={`h-9 min-w-34 rounded-md border border-line bg-paper pr-2.5 pl-3 text-sm text-ink hover:border-muted ${focusRing}`}
+      />
 
       <Segmented label="Layout">
         <SegmentLink href={boardHref(query, { view: "grid", page: query.page })} active={query.view === "grid"} title="Cards">

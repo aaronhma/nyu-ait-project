@@ -1,6 +1,8 @@
 import Link from "next/link";
 import type { CurrentUser } from "@/lib/auth";
 import { AccountMenu } from "@/components/account-menu";
+import { AlertsBell } from "@/components/alerts-bell";
+import { BalanceProvider, NavBalance } from "@/components/balance";
 import { NavLinks } from "@/components/nav-links";
 
 export function SiteNav({ user }: { user: CurrentUser | null }) {
@@ -14,17 +16,27 @@ export function SiteNav({ user }: { user: CurrentUser | null }) {
           Polytrading
         </Link>
         <NavLinks signedIn={user != null} />
-        <div className="ml-auto flex items-center gap-3">
-          {!user && (
+        {user ? (
+          // The time tells the balance the server drew the bar again, which it
+          // does whenever a page refreshes its data.
+          <BalanceProvider renderedAt={Date.now()}>
+            <div className="ml-auto flex items-center gap-2 sm:gap-3">
+              <NavBalance />
+              <AlertsBell />
+              <AccountMenu name={user.username ?? "Account"} />
+            </div>
+          </BalanceProvider>
+        ) : (
+          <div className="ml-auto flex items-center gap-3">
             <Link
               href="/login"
               className="pressable rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-accent-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
             >
               Sign in
             </Link>
-          )}
-          <AccountMenu name={user ? (user.username ?? "Account") : null} />
-        </div>
+            <AccountMenu name={null} />
+          </div>
+        )}
       </div>
     </header>
   );

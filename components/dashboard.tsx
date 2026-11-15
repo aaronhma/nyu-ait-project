@@ -1,16 +1,18 @@
 "use client";
 
-import { ArrowDown, ArrowRight, ArrowUp, ChevronDown, X } from "lucide-react";
+import { ArrowRight, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useOptimistic, useState, useTransition, type ReactNode } from "react";
 import { showWatchlist } from "@/app/dashboard/actions";
 import { cancelOrder } from "@/app/trading/actions";
-import { useAlerts, useLevel } from "@/components/alerts-provider";
+import { AlertItem } from "@/components/alert-item";
+import { useAlerts } from "@/components/alerts-provider";
 import { useOdds, useOddsFormat } from "@/components/odds";
+import { Select } from "@/components/select";
 import { SidePill } from "@/components/side-pill";
 import { VenueBadge } from "@/components/venue-badge";
-import { CONDITION_TEXT, type AlertBook } from "@/lib/alerts/model";
+import { headlineAlerts, type AlertBook } from "@/lib/alerts/model";
 import { formatClock, formatCount, formatMove, formatPnl } from "@/lib/markets/format";
 import type { OpenOrderRow, PositionRow } from "@/lib/trading/portfolio";
 import type { WatchlistRow, WatchlistSummary } from "@/lib/watchlists/store";
@@ -125,21 +127,13 @@ export function WatchlistPanel({
               {!active ? "Watchlist" : lists.length > 1 ? "Watchlist:" : `Watchlist: ${active.name}`}
             </h2>
             {active && lists.length > 1 && (
-              <label className="relative min-w-0">
-                <span className="sr-only">Watchlist to show</span>
-                <select
-                  value={shownId}
-                  onChange={(change) => choose(change.target.value)}
-                  className={`w-full cursor-pointer appearance-none truncate rounded-md bg-transparent py-1 pr-7 pl-1.5 font-semibold text-ink hover:bg-canvas ${ring}`}
-                >
-                  {lists.map((list) => (
-                    <option key={list.id} value={list.id}>
-                      {list.name}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown aria-hidden className="pointer-events-none absolute top-1/2 right-1.5 size-4 -translate-y-1/2 text-muted" />
-              </label>
+              <Select
+                label="Watchlist to show"
+                value={shownId}
+                options={lists.map((list) => ({ value: list.id, label: list.name }))}
+                onChange={choose}
+                className={`min-w-0 rounded-md px-1.5 py-1 font-semibold text-ink hover:bg-canvas ${ring}`}
+              />
             )}
           </div>
           <p className="flex shrink-0 items-center gap-2 text-xs text-muted">
@@ -395,11 +389,7 @@ export function PositionsPanel({
 // alerts page.
 export function AlertsPanel({ initial }: { initial: AlertBook }) {
   const { rows } = useAlerts(initial);
-  const level = useLevel();
-  const listed = [
-    ...rows.filter((alert) => alert.status === "triggered"),
-    ...rows.filter((alert) => alert.status === "active"),
-  ];
+  const listed = headlineAlerts(rows);
   const shown = listed.slice(0, SHOWN_ALERTS);
 
   return (
@@ -424,42 +414,9 @@ export function AlertsPanel({ initial }: { initial: AlertBook }) {
         </p>
       ) : (
         <ul className="grid gap-2 p-4">
-          {shown.map((alert) => {
-            const triggered = alert.status === "triggered";
-            const Arrow = alert.condition === "above" ? ArrowUp : ArrowDown;
-            return (
-              <li
-                key={alert.id}
-                className={`relative flex items-center gap-3 rounded-md border px-3 py-2.5 ${
-                  triggered ? "border-notice/50 bg-notice-paper" : "border-line"
-                }`}
-              >
-                <div className="min-w-0 flex-1">
-                  <p className="flex items-center gap-1.5">
-                    {triggered && <Arrow aria-hidden className="size-3.5 shrink-0 text-notice" strokeWidth={2.5} />}
-                    <Link
-                      href={alert.href}
-                      prefetch={false}
-                      title={alert.title}
-                      className={`min-w-0 truncate font-medium text-ink after:absolute after:inset-0 after:rounded-md hover:underline ${ring}`}
-                    >
-                      {alert.title}
-                    </Link>
-                  </p>
-                  <p className="truncate text-sm text-muted">
-                    {alert.outcome && `${alert.outcome} · `}
-                    {CONDITION_TEXT[alert.condition][triggered ? "did" : "will"]}{" "}
-                    <span className="num text-ink">{level(alert.price)}</span>
-                    {triggered && alert.ago && ` · ${alert.ago}`}
-                  </p>
-                </div>
-                <p className="shrink-0 text-right">
-                  <span className="num block text-ink">{level(alert.now)}</span>
-                  <span className="block text-xs text-muted">now</span>
-                </p>
-              </li>
-            );
-          })}
+          {shown.map((alert) => (
+            <AlertItem key={alert.id} alert={alert} />
+          ))}
         </ul>
       )}
       {listed.length > shown.length && (

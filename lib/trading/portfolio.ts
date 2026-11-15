@@ -4,7 +4,7 @@ import { formatAgo, formatCents, formatCount, formatOdds, type OddsFormat } from
 import { loadEventPictures } from "@/lib/markets/load";
 import { categoryKey, chanceOf, type EventPictures } from "@/lib/markets/model";
 import { marketPath } from "@/lib/markets/query";
-import type { ListedEvent, Picture, Platform } from "@/lib/markets/types";
+import type { Contract, ListedEvent, Picture, Platform } from "@/lib/markets/types";
 import { createClient } from "@/lib/supabase/server";
 import { replay, type LedgerEntry } from "./ledger";
 import { liveContracts, PLATFORM_OF, syncPaper, VENUE_OF, type MarketRef } from "./paper";
@@ -213,9 +213,7 @@ export async function loadPortfolio(
 
   const contracts = await liveContracts(held.map((position) => position.market));
   const positionDrafts = held.map((position): Draft<PositionRow> => {
-    const contract = contracts.get(position.market.id)?.contract;
-    const yes = contract ? chanceOf(contract) : null;
-    const mark = yes == null ? null : position.side === "yes" ? yes : round4(1 - yes);
+    const mark = markFor(position.side, contracts.get(position.market.id)?.contract);
     const buys = filled
       .filter(
         (order) =>
@@ -307,6 +305,45 @@ export async function loadSyncedPortfolio(
 ): Promise<Portfolio> {
   const [changed, portfolio] = await Promise.all([syncPaper(userId), loadPortfolio(requested, odds, options)]);
   return changed ? loadPortfolio(requested, odds, options) : portfolio;
+}
+
+// What the nav bar shows on every page: the cash in every account, and what
+// they hold at live prices, or at cost where a market did not answer.
+export type Balance = { cash: number; positionsValue: number; fetchedAt: string };
+
+// Only the two reads and the quotes, since every page asks for this. Nothing
+// is filled or paid out first: a fill or a payout moves money between cash
+// and positions, and hardly changes their sum.
+export async function loadBalance(): Promise<Balance> {
+  // Stamped before the read, so a slow answer never replaces a newer one.
+  const fetchedAt = new Date().toISOString();
+  const supabase = await createClient();
+  const [accounts, positions] = await Promise.all([
+    supabase.from("accounts").select("cash").overrideTypes<{ cash: number | null }[], { merge: false }>(),
+    supabase
+      .from("paper_positions")
+      .select("side, quantity, average_price, market:markets(id, venue, ticker, event_ticker)")
+      .overrideTypes<{ side: Side; quantity: number; average_price: number; market: MarketRef }[], { merge: false }>(),
+  ]);
+  // Thrown, so a read that failed never shows as an empty account.
+  if (accounts.error || positions.error) throw new Error("balance");
+
+  const contracts = await liveContracts(positions.data.map((position) => position.market));
+  return {
+    cash: accounts.data.reduce((total, account) => total + (account.cash ?? 0), 0),
+    positionsValue: positions.data.reduce((total, position) => {
+      const mark = markFor(position.side, contracts.get(position.market.id)?.contract);
+      return total + position.quantity * (mark ?? position.average_price);
+    }, 0),
+    fetchedAt,
+  };
+}
+
+// What one contract of a position is worth at the live price: the YES price,
+// or the rest of the dollar for NO. Null when the exchange did not answer.
+function markFor(side: Side, contract: Contract | undefined) {
+  const yes = contract ? chanceOf(contract) : null;
+  return yes == null ? null : side === "yes" ? yes : round4(1 - yes);
 }
 
 function filledOrders(orders: StoredOrder[]) {

@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowDown, ArrowRight, ArrowUp, Check, ChevronDown, CircleCheck, CircleX, ReceiptText, Share } from "lucide-react";
+import { ArrowDown, ArrowRight, ArrowUp, Check, CircleCheck, CircleX, ReceiptText, Share } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { EventHistory } from "@/components/event-history";
@@ -11,6 +11,7 @@ import { useOdds } from "@/components/odds";
 import { OrderBook, type BookPick } from "@/components/order-book";
 import { OrderTicket, sideFill, type TicketPreset } from "@/components/order-ticket";
 import { Receipt } from "@/components/receipt";
+import { Select } from "@/components/select";
 import { MarketChart, type ChartType } from "@/components/market-chart";
 import { SERIES_VARS, type ChartLine } from "@/components/price-chart";
 import { SidePill } from "@/components/side-pill";
@@ -1136,25 +1137,17 @@ function RulesSection({ contracts, selectedId, multi }: { contracts: Contract[];
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <h2 className="text-lg font-semibold">Rules</h2>
         {multi && (
-          <label className="relative min-w-0 max-w-full sm:max-w-80">
-            <span className="sr-only">Show rules for</span>
-            <select
-              value={shown.id}
-              onChange={(change) => setShownId(change.target.value)}
-              className={`h-8 w-full cursor-pointer appearance-none truncate rounded-md border border-line bg-paper pr-8 pl-3 text-sm text-ink hover:border-muted ${ring}`}
-            >
-              {contracts.map((contract) => (
-                <option key={contract.id} value={contract.id}>
-                  {contract.label}
-                  {contract.open ? "" : " (closed)"}
-                </option>
-              ))}
-            </select>
-            <ChevronDown
-              aria-hidden
-              className="pointer-events-none absolute top-1/2 right-2.5 size-4 -translate-y-1/2 text-muted"
-            />
-          </label>
+          <Select
+            label="Show rules for"
+            value={shown.id}
+            options={contracts.map((contract) => ({
+              value: contract.id,
+              label: `${contract.label}${contract.open ? "" : " (closed)"}`,
+            }))}
+            onChange={setShownId}
+            className={`h-8 max-w-full min-w-0 rounded-md border border-line bg-paper pr-2.5 pl-3 text-sm text-ink hover:border-muted sm:max-w-80 ${ring}`}
+            align="end"
+          />
         )}
       </div>
       <Rules key={shown.id} text={shown.rules} />
