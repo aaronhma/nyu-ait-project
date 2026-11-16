@@ -54,14 +54,13 @@ The alerts are also served by an API endpoint that returns JSON reflecting every
 > You must be signed in to test this form. Sign in the same way as for Form 1.
 
 1. Go to the `/alerts` page (**Alerts** in the nav bar).
-2. **Market**: type at least 2 characters (for example, `nba` or `fed`) to search both Kalshi and Polymarket US exchanges, then click one of the outcomes listed under an event. The field then shows that outcome's current YES price (for example, "now 42¢").
-3. **Condition**: choose **YES price rises above** or **YES price falls below**.
-4. **Price**: enter a number between 0 and 100, in cents (`65` means 65¢). The level has to be one the price hasn't reached yet. For example, if YES is at 42¢, "rises above" needs a number higher than 42. Otherwise the form shows an error like "YES is already at 42¢."
-5. Entering a **Note** is optional (up to 280 characters).
-6. Click **Create alert**. You'll see "Alert set: ..." under the form, and the new alert shows up in **Your alerts** with the status **Active**.
-7. **Delete**: click **Cancel** on an active alert, or **Clear** on one that already triggered or expired.
+2. **Market**: type at least 2 characters in the search box (for example, `nba` or `fed`) to search both Kalshi and Polymarket US exchanges, then click one of the outcomes listed under an event. The field then shows that outcome's current YES price (for example, "now 42¢").
+3. **Price**: enter a number between 0 and 100, in cents (`65` means 65¢). The level has to be one the price hasn't reached yet. For example, if YES is at 42¢, "rises above" needs a number higher than 42. Otherwise the form shows an error like "YES is already at 42¢."
+4. Entering a short note is optional (up to 280 characters).
+5. Click **Set alert**. You'll see "Alert set: ..." under the form, and the new alert shows up in **Your alerts** with the status **Active**.
+6. **Delete**: click **Cancel** on an active alert, **Edit** to edit an active alert , or **Clear** on one that already triggered or expired.
 
-To see an alert trigger, set a level 1¢ away from the current price on a busy market (a game that is live works best). Alerts are checked about every 10 seconds while Polytrading is open in a tab. There is no background job yet, so nothing triggers while the site is closed. When the price crosses your level, an "Alert triggered" notification pops up on whatever page you're on, the bell in the nav bar shows a count, and the alert's status changes to **Triggered**.
+To see an alert trigger, set a level 1¢ away from the current price on a busy market (a game that is currently live works best, or a 15min crypto market). Alerts are checked about every 10 seconds while Polytrading is open in a tab. There is no background job yet, so nothing triggers while the site is closed. When the price crosses your level, an "Alert triggered" notification pops up on whatever page you're on, the bell in the nav bar shows a count, and the alert's status changes to **Triggered**.
 
 The form also enforces a few rules: at most 25 active alerts, no duplicate alerts (same market, condition, and price), and no alerts on closed markets.
 
@@ -74,7 +73,7 @@ The form also enforces a few rules: at most 25 active alerts, no duplicate alert
 - [X] (2 points) tailwind.css
 - [X] (3 points) Kalshi Trade API (external API)
 - [X] (3 points) Polymarket US API (external API)
-- [ ] (3 points) socket.io for live market data
+- [ ] (3 points) socket.io for live market data (*update: ⬅️ currently using websockets instead*)
 - [X] (2 points) TradingView Lightweight Charts (client-side library)
 
 **Commits in Milestone 3 that show progress on each topic:**
