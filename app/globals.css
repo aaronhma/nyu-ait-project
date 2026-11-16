@@ -119,6 +119,30 @@ html.auth-sent .auth-email-step {
   }
 }
 
+/* A live price that just moved (components/quote.tsx) flashes green or red
+   behind its number, then settles. Readers who asked for less motion get no
+   flash: the number itself has already changed. */
+@keyframes tick {
+  from {
+    background-color: var(--tick);
+  }
+  to {
+    background-color: transparent;
+  }
+}
+@utility tick-up {
+  @media (prefers-reduced-motion: no-preference) {
+    --tick: color-mix(in srgb, var(--color-bid) 28%, transparent);
+    animation: tick 1.2s ease-out;
+  }
+}
+@utility tick-down {
+  @media (prefers-reduced-motion: no-preference) {
+    --tick: color-mix(in srgb, var(--color-ask) 28%, transparent);
+    animation: tick 1.2s ease-out;
+  }
+}
+
 /* A sideways strip of cards (components/strip.tsx). Its cards fade out toward
    the window's edges, over --fade, but only on a side with cards hidden past
    it: [data-start] and [data-end] mark a side with none. The two widths are
@@ -171,7 +195,7 @@ html.auth-sent .auth-email-step {
    magenta, to nothing at its tip. They are fainter on the light theme, as
    there. The blur is finer on a phone, where the bars are thin. */
 .footer-rays {
-  --strength: 0.3;
+  --strength: 0.12;
   scale: 1 var(--risen, 0);
   transform-origin: bottom;
   opacity: var(--strength);
@@ -199,7 +223,7 @@ html.auth-sent .auth-email-step {
   }
 }
 .dark .footer-rays {
-  --strength: 0.45;
+  --strength: 0.18;
 }
 
 /* An open modal dialog keeps the page behind it still. */

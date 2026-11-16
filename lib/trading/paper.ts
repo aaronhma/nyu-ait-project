@@ -2,7 +2,7 @@ import "server-only";
 
 import { formatOdds, limitUnit, type OddsFormat } from "@/lib/markets/format";
 import { loadEvent } from "@/lib/markets/load";
-import type { Contract, ListedEvent, Platform } from "@/lib/markets/types";
+import type { Contract, ListedEvent, Picture, Platform } from "@/lib/markets/types";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { hasSupabaseSecret } from "@/lib/supabase/env";
 import { createClient } from "@/lib/supabase/server";
@@ -235,11 +235,21 @@ export async function liveContracts(markets: MarketRef[]) {
       events.set(key, loadEvent(PLATFORM_OF[market.venue], market.event_ticker).catch(() => null));
     }
   }
-  const found = new Map<string, { contract: Contract; platform: Platform }>();
+  const found = new Map<
+    string,
+    { contract: Contract; platform: Platform; images: Picture[]; categoryKey: ListedEvent["categoryKey"] }
+  >();
   for (const market of markets) {
     const event = await events.get(`${market.venue}:${market.event_ticker}`);
     const contract = event?.contracts.find((item) => item.id === market.ticker);
-    if (event && contract) found.set(market.id, { contract, platform: event.platform });
+    if (!event || !contract) continue;
+    found.set(market.id, {
+      contract,
+      platform: event.platform,
+      // The outcome's own picture, else the event's artwork.
+      images: contract.image ? [contract.image] : event.images,
+      categoryKey: event.categoryKey,
+    });
   }
   return found;
 }

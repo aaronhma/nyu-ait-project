@@ -1,5 +1,5 @@
 import { markOf } from "../markets/model";
-import type { Contract, Platform } from "../markets/types";
+import type { Contract, ListedEvent, Picture, Platform } from "../markets/types";
 
 // Price alerts: the rules for when one goes off, shared by the server, which
 // checks them, and the pages, which show them.
@@ -26,6 +26,9 @@ export type AlertRow = {
   outcome: string | null;
   // The event page, with this outcome selected.
   href: string;
+  // The outcome's picture, else the event's artwork. Empty shows the category's icon.
+  images: Picture[];
+  categoryKey: ListedEvent["categoryKey"];
   condition: AlertCondition;
   // The level, in dollars: 0.65 is 65¢.
   price: number;
@@ -79,6 +82,10 @@ export function judge(
   return contract.settlement != null ? "expire" : "hold";
 }
 
+// What can change on an alert that is still waiting: its level, which way the
+// price has to cross it, and its note. Its market stays.
+export type AlertEdit = Pick<AlertRequest, "condition" | "price" | "note">;
+
 // What the form sends, checked: the request, or what is wrong with it. The
 // level arrives in dollars and is kept to a tenth of a cent, the finest step
 // prices are shown in.
@@ -87,6 +94,14 @@ export function parseAlertRequest(input: unknown): AlertRequest | string {
   if (typeof r.platform !== "string" || typeof r.eventId !== "string" || typeof r.contractId !== "string") {
     return "Choose a market first.";
   }
+  const edit = parseAlertEdit(input);
+  if (typeof edit === "string") return edit;
+  return { platform: r.platform, eventId: r.eventId, contractId: r.contractId, ...edit };
+}
+
+// The same check for a change to an alert already set.
+export function parseAlertEdit(input: unknown): AlertEdit | string {
+  const r = (input ?? {}) as Partial<Record<keyof AlertEdit, unknown>>;
   if (r.condition !== "above" && r.condition !== "below") return "Choose rises above or falls below.";
   const price = typeof r.price === "number" && Number.isFinite(r.price) ? Math.round(r.price * 1000) / 1000 : 0;
   if (price <= 0 || price >= 1) return "Enter a price between 0¢ and 100¢.";
@@ -94,14 +109,7 @@ export function parseAlertRequest(input: unknown): AlertRequest | string {
   if (typeof note !== "string" || note.length > MAX_ALERT_NOTE) {
     return `Keep the note under ${MAX_ALERT_NOTE} characters.`;
   }
-  return {
-    platform: r.platform,
-    eventId: r.eventId,
-    contractId: r.contractId,
-    condition: r.condition,
-    price,
-    note: note.trim() || null,
-  };
+  return { condition: r.condition, price, note: note.trim() || null };
 }
 
 const RANK: Record<AlertStatus, number> = { active: 0, triggered: 1, canceled: 2 };

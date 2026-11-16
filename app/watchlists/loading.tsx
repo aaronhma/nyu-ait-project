@@ -1,26 +1,30 @@
-import { Bone, PanelBone } from "@/components/skeleton";
+import { Bone, PageSkeleton } from "@/components/skeleton";
 
-// The list of watchlists beside the open one, for /watchlists and each watchlist under it.
+// The tabs over the open watchlist, for /watchlists and each watchlist under it.
 export default function Loading() {
   return (
-    <section aria-busy="true" className="grid gap-6 py-6 lg:grid-cols-[15rem_minmax(0,1fr)] lg:items-start">
-      <span role="status" className="sr-only">
-        Loading watchlists
-      </span>
-      <aside className="rounded-md border border-line bg-paper">
-        <h2 className="border-b border-line px-4 py-3 font-semibold">My watchlists</h2>
-        <div aria-hidden className="grid gap-3 p-4">
-          <Bone className="h-5 w-full" />
-          <Bone className="h-5 w-4/5" />
-          <Bone className="h-5 w-2/3" />
+    <PageSkeleton title="Watchlists">
+      <div aria-hidden>
+        <div className="mt-5 flex gap-6 border-b border-line pb-3">
+          <Bone className="h-4 w-28" />
+          <Bone className="h-4 w-24" />
+          <Bone className="h-4 w-20" />
         </div>
-      </aside>
-      <div aria-hidden className="min-w-0">
-        <Bone className="h-9 w-64 max-w-full" />
-        <Bone className="mt-3 h-4 w-72 max-w-full" />
         <Bone className="mt-5 h-10 w-full" />
-        <PanelBone rows={4} className="mt-6" />
+        <Bone className="mt-4 h-4 w-24" />
+        <div className="mt-3 divide-y divide-line rounded-lg border border-line bg-paper">
+          {Array.from({ length: 4 }, (_, index) => (
+            <div key={index} className="flex items-center gap-3 px-4 py-3">
+              <Bone className="size-10 shrink-0 rounded-lg" />
+              <div className="grid min-w-0 flex-1 gap-2">
+                <Bone className="h-4 w-1/2" />
+                <Bone className="h-3 w-1/3" />
+              </div>
+              <Bone className="h-4 w-12" />
+            </div>
+          ))}
+        </div>
       </div>
-    </section>
+    </PageSkeleton>
   );
 }

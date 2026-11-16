@@ -2,8 +2,9 @@ import "server-only";
 
 import { cache } from "react";
 import { loadEvent } from "@/lib/markets/load";
+import { categoryKey } from "@/lib/markets/model";
 import { marketPath } from "@/lib/markets/query";
-import type { Contract, ListedEvent, Platform } from "@/lib/markets/types";
+import type { Contract, ListedEvent, Picture, Platform } from "@/lib/markets/types";
 import { hasSupabaseSecret } from "@/lib/supabase/env";
 import { createClient } from "@/lib/supabase/server";
 import { liveContracts, PLATFORM_OF, saveMarket, VENUE_OF, type MarketRef } from "@/lib/trading/paper";
@@ -27,6 +28,9 @@ export type WatchlistRow = {
   title: string;
   outcome: string | null;
   href: string;
+  // The outcome's picture, else the event's artwork. Empty shows the category's icon.
+  images: Picture[];
+  categoryKey: ListedEvent["categoryKey"];
   yesBid: number | null;
   yesAsk: number | null;
   last: number | null;
@@ -44,13 +48,14 @@ type Result<T> = T | { error: string };
 type StoredMarket = MarketRef & {
   title: string;
   outcome: string | null;
+  category: string | null;
   status: string;
   close_time: string | null;
   yes_bid: number | null;
   yes_ask: number | null;
   last_price: number | null;
 };
-const MARKET = "market:markets(id, venue, ticker, event_ticker, title, outcome, status, close_time, yes_bid, yes_ask, last_price)";
+const MARKET = "market:markets(id, venue, ticker, event_ticker, title, outcome, category, status, close_time, yes_bid, yes_ask, last_price)";
 
 const SETUP = "Adding markets needs SUPABASE_SECRET_KEY in .env.local.";
 const MISSING = "This watchlist no longer exists.";
@@ -130,7 +135,7 @@ async function priced(items: StoredItem[]): Promise<WatchlistRow[]> {
   const live = await liveContracts(items.map((item) => item.market));
 
   return items.map(({ note, market }) => {
-    const contract = live.get(market.id)?.contract;
+    const found = live.get(market.id);
     const platform = PLATFORM_OF[market.venue];
     return {
       marketId: market.id,
@@ -139,9 +144,11 @@ async function priced(items: StoredItem[]): Promise<WatchlistRow[]> {
       title: market.title,
       outcome: outcomeOf(market.title, market.outcome),
       href: marketPath(platform, market.event_ticker),
+      images: found?.images ?? [],
+      categoryKey: found?.categoryKey ?? categoryKey(market.category),
       note,
-      ...(contract
-        ? quoteOf(contract)
+      ...(found
+        ? quoteOf(found.contract)
         : {
             yesBid: market.yes_bid,
             yesAsk: market.yes_ask,
@@ -284,6 +291,8 @@ export async function addItem(watchlistId: string, input: unknown): Promise<Resu
       title: event.title,
       outcome: outcomeOf(event.title, contract.label),
       href: event.href,
+      images: contract.image ? [contract.image] : event.images,
+      categoryKey: event.categoryKey,
       note: null,
       ...quoteOf(contract),
     },

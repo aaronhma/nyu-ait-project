@@ -18,14 +18,17 @@ const ring = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visib
 
 type Book = { rows: AlertRow[]; at: string };
 export type NewAlert = Omit<AlertRequest, "note"> & { note: string };
+// What changes when an alert is edited: its market stays.
+export type AlertChange = Pick<NewAlert, "condition" | "price" | "note">;
 
 type Alerts = {
   book: Book | null;
   stale: boolean;
   adopt: (book: AlertBook) => void;
   watch: () => () => void;
-  // Both resolve to what went wrong, or null.
+  // Each resolves to what went wrong, or null.
   create: (alert: NewAlert) => Promise<string | null>;
+  update: (id: string, change: AlertChange) => Promise<string | null>;
   remove: (id: string) => Promise<string | null>;
 };
 
@@ -35,6 +38,7 @@ const AlertsContext = createContext<Alerts>({
   adopt: () => {},
   watch: () => () => {},
   create: async () => UNREACHABLE,
+  update: async () => UNREACHABLE,
   remove: async () => UNREACHABLE,
 });
 
@@ -149,6 +153,26 @@ export function AlertsProvider({ signedIn, children }: { signedIn: boolean; chil
     [commit, poll],
   );
 
+  const update = useCallback(
+    async (id: string, change: AlertChange) => {
+      const { ok, body } = await send<{ alert: AlertRow; at: string }>(`/api/alerts/${id}`, "PATCH", change);
+      const changed = body?.alert;
+      if (!ok || !changed || !body?.at) {
+        void poll(); // show what is really saved: it may have gone off meanwhile
+        return body?.error ?? UNREACHABLE;
+      }
+      const current = latest.current;
+      if (current) {
+        commit({
+          rows: sortAlerts(current.rows.map((row) => (row.id === id ? changed : row))),
+          at: later(current.at, body.at),
+        });
+      } else void poll();
+      return null;
+    },
+    [commit, poll],
+  );
+
   const remove = useCallback(
     async (id: string) => {
       const { ok, body } = await send<{ at: string }>(`/api/alerts/${id}`, "DELETE");
@@ -165,8 +189,8 @@ export function AlertsProvider({ signedIn, children }: { signedIn: boolean; chil
   );
 
   const value = useMemo(
-    () => ({ book, stale, adopt, watch, create, remove }),
-    [book, stale, adopt, watch, create, remove],
+    () => ({ book, stale, adopt, watch, create, update, remove }),
+    [book, stale, adopt, watch, create, update, remove],
   );
 
   return (
@@ -182,11 +206,11 @@ export function AlertsProvider({ signedIn, children }: { signedIn: boolean; chil
 // A page's alerts: the ones the server rendered it with, until a fresher load
 // arrives. Showing them keeps their prices fresh, even with none waiting.
 export function useAlerts(initial: AlertBook) {
-  const { book, stale, adopt, watch, create, remove } = useContext(AlertsContext);
+  const { book, stale, adopt, watch, create, update, remove } = useContext(AlertsContext);
   useEffect(() => adopt(initial), [adopt, initial]);
   useEffect(() => watch(), [watch]);
   const current = book && book.at >= initial.fetchedAt ? book : { rows: initial.rows, at: initial.fetchedAt };
-  return { rows: current.rows, at: current.at, stale, create, remove };
+  return { rows: current.rows, at: current.at, stale, create, update, remove };
 }
 
 // The alerts as last loaded, for the nav bar's bell, which comes with none of

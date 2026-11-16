@@ -67,17 +67,17 @@ The form also enforces a few rules: at most 25 active alerts, no duplicate alert
 
 ## URL(s) to github repository with commits that show progress on research
 
-Prior to Milestone 3, Milestone 2 accomplished the completion of the following research topics:
+**The research topics:**
 
 - [X] (3 points) TypeScript
 - [X] (6 points) Next.js
 - [X] (2 points) tailwind.css
 - [X] (3 points) Kalshi Trade API (external API)
 - [X] (3 points) Polymarket US API (external API)
-- [ ] (3 points) socket.io for live market data **⬅️ TBD in Milestone 3**
-- [ ] (2 points) TradingView Lightweight Charts (client-side library) **⬅️ Completed in Milestone 3**
+- [ ] (3 points) socket.io for live market data
+- [X] (2 points) TradingView Lightweight Charts (client-side library)
 
-Commits in Milestone 3 that show progress on each topic:
+**Commits in Milestone 3 that show progress on each topic:**
 
 - **TradingView Lightweight Charts** (client-side library)
   - [f1da9fc: Tradingview candle charts, improved price charts](https://github.com/nyu-csci-ua-0467-001-002-fall-2026/final-project-aaronhma/commit/f1da9fc1c019ae749b21680a813f97d8e8924626) adds a candlestick + volume chart ([components/candle-chart.tsx](https://github.com/nyu-csci-ua-0467-001-002-fall-2026/final-project-aaronhma/blob/144e288257ceffcd8101e7d3a8888a8665688cf1/components/candle-chart.tsx#L84-L130)) next to the line chart from Milestone 2, with a **Candles / Lines** toggle on each market page

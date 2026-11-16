@@ -7,6 +7,7 @@ import {
   headlineAlerts,
   judge,
   lastTriggered,
+  parseAlertEdit,
   parseAlertRequest,
   sortAlerts,
   type AlertRow,
@@ -87,6 +88,25 @@ describe("an alert request", () => {
     }
     expect(parseAlertRequest({ ...request, note: "x".repeat(281) })).toBe("Keep the note under 280 characters.");
     expect(parseAlertRequest({ ...request, note: 5 })).toBe("Keep the note under 280 characters.");
+  });
+});
+
+describe("a change to an alert", () => {
+  it("takes a new level and note, and needs no market", () => {
+    expect(parseAlertEdit({ condition: "below", price: 0.40449, note: " cut it " })).toEqual({
+      condition: "below",
+      price: 0.404,
+      note: "cut it",
+    });
+    expect(parseAlertEdit({ condition: "above", price: 0.7 })).toEqual({ condition: "above", price: 0.7, note: null });
+  });
+
+  it("says what is wrong", () => {
+    expect(parseAlertEdit(null)).toBe("Choose rises above or falls below.");
+    expect(parseAlertEdit({ condition: "above", price: 1 })).toBe("Enter a price between 0¢ and 100¢.");
+    expect(parseAlertEdit({ condition: "above", price: 0.5, note: "x".repeat(281) })).toBe(
+      "Keep the note under 280 characters.",
+    );
   });
 });
 

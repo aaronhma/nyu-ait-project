@@ -2,7 +2,7 @@
 
 ## Completed by [@aaronhma](https://github.com/aaronhma)
 
-- **ATTENTION GRADERS!** View Milestone 2 progress report at MILESTONE_02.md [here](MILESTONE_02.md).
+- **ATTENTION GRADERS!** View Milestone 3 progress report at MILESTONE_03.md [here](MILESTONE_03.md).
 
 > [!NOTE]
 > I received approval from Professor Versoza to use Next.js and Supabase on Thursday, November 5, 2026.

@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
-import { WatchlistTitle } from "@/components/watchlist-forms";
 import { WatchlistShell } from "@/components/watchlist-shell";
 import { WatchlistTable } from "@/components/watchlist-table";
 import { getCurrentUser } from "@/lib/auth";
@@ -27,11 +26,9 @@ export default async function WatchlistPage({ params }: Props) {
 
   return (
     <WatchlistShell lists={lists} activeId={list.id}>
-      {/* Keyed by name, so a rename closes the form once the new name arrives. */}
-      <WatchlistTitle key={`${list.id}:${list.name}`} id={list.id} name={list.name} />
       <WatchlistTable
         key={list.id}
-        watchlistId={list.id}
+        list={{ id: list.id, name: list.name }}
         initialRows={rows}
         fetchedAt={new Date().toISOString()}
       />
