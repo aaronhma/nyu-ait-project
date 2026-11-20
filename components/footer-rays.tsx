@@ -2,33 +2,28 @@
 
 import { useEffect, useRef } from "react";
 
-// How much scrolling the rays take to rise, in px. A page with less than that
-// to scroll spreads the rise over all of it.
-const REACH = 520;
-// A page that scrolls less than this is not worth the show.
-const SHORT = 64;
 // Each bar's height: an arch, tallest in the middle.
 const BARS = [0.5, 0.68, 0.82, 0.92, 0.98, 1, 0.98, 0.92, 0.82, 0.68, 0.5];
 
-// Bars of soft light that rise from the foot of the window as a page nears
-// its end, behind the footer. They are tied to the last stretch of scrolling,
-// not to the footer coming into view: the footer is short, and on a page too
-// short to scroll it is always in view, where a wall of light would sit over
-// the page for good. Their look is in app/globals.css.
+// Bars of soft light behind the footer's wordmark. They stand on the foot of
+// the footer and rise as it scrolls into the window: flat while its top edge
+// is still at the fold, and at the page's end taller than the footer, their
+// tips past its top border and over the last of the page. Their look is in
+// app/globals.css.
 export function FooterRays() {
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const rays = ref.current;
-    if (!rays) return;
+    const footer = rays?.closest("footer");
+    if (!rays || !footer) return;
     let frame = 0;
 
     const update = () => {
       frame = 0;
-      // How far the page scrolls in all, and how far is left to its end.
-      const most = document.documentElement.scrollHeight - window.innerHeight;
-      const left = most - window.scrollY;
-      const risen = most < SHORT ? 0 : Math.min(1, Math.max(0, 1 - left / Math.min(most, REACH)));
+      // How much of the footer is in the window, from none to all of it.
+      const { top, height } = footer.getBoundingClientRect();
+      const risen = Math.min(1, Math.max(0, (window.innerHeight - top) / height));
       rays.style.setProperty("--risen", risen.toFixed(3));
       // Not drawn at all until there is something to see.
       rays.style.visibility = risen > 0 ? "visible" : "hidden";
@@ -53,17 +48,21 @@ export function FooterRays() {
   }, []);
 
   return (
-    // Hidden until the first measure. It hangs a little below the window, so
-    // the blur doesn't thin the light out along the bottom edge.
+    // The window the rays show through: as wide as the footer, standing on
+    // its foot, and taller than it by two fifths, which is how far the tallest
+    // bars reach past its top border. It cuts off what hangs below the page.
     <div
-      ref={ref}
       aria-hidden
-      className="footer-rays pointer-events-none invisible fixed inset-x-0 -bottom-6 z-5 flex h-[min(62svh,36rem)] items-end print:hidden"
+      className="pointer-events-none absolute inset-x-0 bottom-0 -z-10 h-[140%] overflow-hidden print:hidden"
     >
-      {BARS.map((height, index) => (
-        // Each overlaps its neighbors a little, so no gap shows between them.
-        <span key={index} className="-mx-[0.5%] flex-1" style={{ height: `${height * 100}%` }} />
-      ))}
+      {/* Hidden until the first measure. It hangs a little below the footer,
+          so the blur doesn't thin the light out along the bottom edge. */}
+      <div ref={ref} className="footer-rays invisible absolute inset-x-0 top-0 -bottom-6 flex items-end">
+        {BARS.map((height, index) => (
+          // Each overlaps its neighbors a little, so no gap shows between them.
+          <span key={index} className="-mx-[0.5%] flex-1" style={{ height: `${height * 100}%` }} />
+        ))}
+      </div>
     </div>
   );
 }

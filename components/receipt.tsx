@@ -20,6 +20,7 @@ import {
 import Link from "next/link";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
+import { Logo } from "@/components/logo";
 import { EventImage } from "@/components/market-image";
 import { useOdds } from "@/components/odds";
 import { formatCount, formatFullDate, formatMoney, formatPnl, formatReturn } from "@/lib/markets/format";
@@ -225,9 +226,9 @@ export function Receipt({
           <h2 className="mt-1 text-xl leading-tight font-semibold text-balance">{row.title}</h2>
         </div>
 
-        <div aria-hidden className="mt-5 flex items-center gap-3 text-white/55">
+        <div aria-hidden className="mt-5 flex items-center gap-3">
           <span className="h-px flex-1 bg-white/20" />
-          <span className="text-sm font-semibold tracking-tight">Polytrading</span>
+          <Logo white height={20} className="h-5 opacity-55" />
           <span className="h-px flex-1 bg-white/20" />
         </div>
 

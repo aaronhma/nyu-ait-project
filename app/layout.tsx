@@ -58,7 +58,14 @@ export default async function RootLayout({
           {/* Checks the user's price alerts from every page, and shows the toast when one triggers. */}
           <AlertsProvider signedIn={user != null}>
             <SiteNav user={user} />
-            <main id="content" className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:px-8">
+            {/* At least as tall as the window under the nav bar, so even a
+                short page keeps the footer below the fold: its wordmark is
+                met by scrolling, with its light, and never sits beside the
+                page's own content. */}
+            <main
+              id="content"
+              className="mx-auto min-h-[calc(100svh-var(--nav-height))] w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:px-8"
+            >
               {children}
             </main>
             <SiteFooter />

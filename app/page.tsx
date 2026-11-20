@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { HeroBackdrop } from "@/components/hero-backdrop";
 import { ScoreLine } from "@/components/live-game";
+import { Logo } from "@/components/logo";
 import { CornerImage } from "@/components/market-image";
 import { Strip } from "@/components/strip";
 import { VenueBadge } from "@/components/venue-badge";
@@ -52,8 +53,9 @@ function Hero({ start, kalshi, polymarket }: { start: Start; kalshi: ListedEvent
           has the margin for it, so it never makes a phone's page wider. */}
       <div className="relative mx-auto max-w-2xl text-center before:absolute before:-inset-x-4 before:-inset-y-8 before:-z-10 before:rounded-full before:bg-canvas/70 before:blur-2xl md:before:-inset-x-10">
         <p className="text-xs font-medium tracking-widest text-muted uppercase">Milestone 3 - November 15, 2026</p>
-        <h1 className="mt-4 text-4xl font-semibold tracking-tight text-balance sm:text-6xl">
-          Polytrading
+        {/* The negative margins close up the clear space under the wordmark. */}
+        <h1 className="mt-4 sm:mt-3">
+          <Logo height={96} eager className="mx-auto -mb-2 h-16 sm:-mb-4 sm:h-24" />
         </h1>
         <p className="mx-auto mt-5 max-w-xl text-lg leading-relaxed text-balance text-muted">
           The world's best prediction market trading terminal. Search Kalshi and Polymarket on one platform with live order books, watchlists, price alerts, paper trading, and more.

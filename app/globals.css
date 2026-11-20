@@ -188,14 +188,16 @@ html.auth-sent .auth-email-step {
   mask-composite: intersect;
 }
 
-/* The rays that rise from the foot of the window as a page nears its end
-   (components/footer-rays.tsx), which sets --risen from 0 to 1 over the last
-   stretch of scrolling. Each bar runs through the colors of the rays on
-   dacc.club, from the dark at its foot, through blue, white, yellow, red and
-   magenta, to nothing at its tip. They are fainter on the light theme, as
-   there. The blur is finer on a phone, where the bars are thin. */
+/* The rays that rise behind the footer's wordmark (components/footer-rays.tsx),
+   which sets --risen from 0 to 1 as the footer scrolls into the window. Each
+   bar runs through the colors of the rays on dacc.club, from the dark at its
+   foot, through blue, white, yellow, red and magenta, to nothing at its tip.
+   They sit on the page's own background, and light shows up far more against
+   the dark one, so the dark theme's strength is the lower number: the two are
+   set to look equally strong. The blur is finer on a phone, where the bars
+   are thin. */
 .footer-rays {
-  --strength: 0.12;
+  --strength: 0.6;
   scale: 1 var(--risen, 0);
   transform-origin: bottom;
   opacity: var(--strength);
@@ -223,7 +225,7 @@ html.auth-sent .auth-email-step {
   }
 }
 .dark .footer-rays {
-  --strength: 0.18;
+  --strength: 0.45;
 }
 
 /* An open modal dialog keeps the page behind it still. */
@@ -235,5 +237,13 @@ html:has(dialog:modal) {
   button,
   [role="button"] {
     @apply pressable;
+  }
+
+  /* Pictures are part of the interface, not content to pick up: dragging one
+     lifts no ghost of it, and a text selection passes over it untinted. */
+  img {
+    -webkit-user-drag: none;
+    -webkit-user-select: none;
+    user-select: none;
   }
 }
