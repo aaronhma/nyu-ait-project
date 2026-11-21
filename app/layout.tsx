@@ -6,6 +6,7 @@ import { SiteFooter } from "@/components/site-footer";
 import { SiteNav } from "@/components/site-nav";
 import { getCurrentUser } from "@/lib/auth";
 import { getOddsFormat } from "@/lib/odds";
+import { realtimeEnabled } from "@/lib/realtime/start";
 import { themeBoot } from "@/lib/theme-boot";
 import "./globals.css";
 
@@ -37,6 +38,9 @@ export default async function RootLayout({
     <html
       lang="en"
       className={`${sans.variable} ${mono.variable} h-full`}
+      // Tells lib/realtime/client.ts that this server has live feeds to
+      // connect to. Under plain `next dev` there are none, and pages poll.
+      data-realtime={realtimeEnabled() ? "on" : undefined}
       suppressHydrationWarning
     >
       <head>

@@ -31,6 +31,8 @@ import {
 import { chanceOf, chartMark, resolutionOf } from "@/lib/markets/model";
 import { poll } from "@/lib/markets/poll";
 import { VENUE_LABELS, type Contract, type ListedEvent, type LiveGame } from "@/lib/markets/types";
+import { follow } from "@/lib/realtime/client";
+import { applyEventChange } from "@/lib/realtime/quotes";
 import { fillPrice, round4, type Action, type Side } from "@/lib/trading/pricing";
 import type { HistoryRow, TradingContext } from "@/lib/trading/portfolio";
 import type { EventWatch } from "@/lib/watchlists/store";
@@ -82,18 +84,34 @@ export function EventDetail({
     setAt(fetchedAt);
   }, [initial, fetchedAt]);
 
+  // Prices arrive over the socket as they move. Without one, the page asks
+  // for the event every ten seconds, as it always has. A fresh render from the
+  // server (`initial`) follows again, so the socket sends the whole event and
+  // the changes after it apply to what is on screen.
   useEffect(() => {
     const url = `/api/markets/${event.platform}/${encodeURIComponent(event.eventId)}`;
-    return poll<{ event: ListedEvent; fetchedAt: string }>(
-      url,
-      10_000,
-      (body) => {
-        setEvent(body.event);
-        setAt(body.fetchedAt);
+    return follow(
+      { kind: "event", platform: event.platform, eventId: event.eventId },
+      {
+        update(change, when) {
+          setEvent((current) => applyEventChange(current, change));
+          setAt(when);
+        },
+        beat: setAt,
+        stale: setStale,
       },
-      setStale,
+      () =>
+        poll<{ event: ListedEvent; fetchedAt: string }>(
+          url,
+          10_000,
+          (body) => {
+            setEvent(body.event);
+            setAt(body.fetchedAt);
+          },
+          setStale,
+        ),
     );
-  }, [event.platform, event.eventId]);
+  }, [event.platform, event.eventId, initial]);
 
   const selected = event.contracts.find((contract) => contract.id === selectedId) ?? event.contracts[0];
   const multi = event.contracts.length > 1;

@@ -14,7 +14,9 @@ export const CATEGORY_LABELS = {
   climate: "Climate & Weather",
 } as const;
 
+// "Best match" orders a search's results, and is only offered during one.
 export const SORT_LABELS = {
+  relevance: "Best match",
   volume: "Top volume",
   closing: "Closing soon",
   tossup: "Toss-ups",
@@ -35,6 +37,8 @@ export const SORTS = Object.keys(SORT_LABELS) as SortKey[];
 export const VIEWS = Object.keys(VIEW_LABELS) as BoardView[];
 // Each "Load more" asks both venues for another page, up to this many.
 export const MAX_PAGES = 5;
+// The longest search, in characters.
+export const MAX_SEARCH = 80;
 
 export type BoardQuery = {
   q: string;
@@ -86,6 +90,9 @@ export type ListedEvent = {
   category: string;
   categoryKey: Exclude<CategoryFilter, "all"> | "other";
   series: string | null;
+  // What the venue files the event under: its tags, its series' name, a
+  // game's teams. Search reads them. No page shows them.
+  tags: string[];
   subtitle: string | null;
   // The contract the headline quote (subtitle, bid, ask, chance) comes from.
   leadId: string;

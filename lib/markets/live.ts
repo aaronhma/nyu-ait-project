@@ -32,18 +32,21 @@ const KALSHI_PBP = new Set<Sport>(["football", "basketball", "soccer", "hockey",
 
 // The scoreboard, plays and box score of the game an event is about. Null for
 // an event that is not a game, or one the venue does not follow.
-export function loadGame(event: ListedEvent): Promise<LiveGame | null> {
+// `maxAgeMs` is for the live feed: how old a kept answer may be.
+export function loadGame(event: ListedEvent, maxAgeMs?: number): Promise<LiveGame | null> {
   const game = event.game;
   if (!game) return Promise.resolve(null);
-  if (event.platform === "kalshi") return cached(`game:kalshi:${game.id}`, 3 * SECOND, () => kalshiLiveGame(game.id));
+  if (event.platform === "kalshi") {
+    return cached(`game:kalshi:${game.id}`, 3 * SECOND, () => kalshiLiveGame(game.id), maxAgeMs);
+  }
 
   // The score came with the event. Before the start there are no plays to ask for.
   const score = game.score;
   if (!score) return Promise.resolve(null);
   const started = score.phase !== "pre";
   return Promise.all([
-    game.timeline && started ? polymarketFeed(game.id, "timeline") : null,
-    game.stats && started ? polymarketFeed(game.id, "stats") : null,
+    game.timeline && started ? polymarketFeed(game.id, "timeline", maxAgeMs) : null,
+    game.stats && started ? polymarketFeed(game.id, "stats", maxAgeMs) : null,
   ]).then(([timeline, stats]) => polymarketGame(score, timeline, stats));
 }
 
@@ -197,9 +200,12 @@ async function kalshiTargets(ids: string[]): Promise<Map<string, Rec>> {
 }
 
 // Polymarket answers 404 for a game it keeps no timeline or stats for.
-function polymarketFeed(eventId: string, feed: "timeline" | "stats") {
-  return cached(`poly-${feed}:${eventId}`, 4 * SECOND, () =>
-    getJson(`${POLY_GATEWAY}/v1/events/${encodeURIComponent(eventId)}/${feed}`).catch(() => null),
+function polymarketFeed(eventId: string, feed: "timeline" | "stats", maxAgeMs?: number) {
+  return cached(
+    `poly-${feed}:${eventId}`,
+    4 * SECOND,
+    () => getJson(`${POLY_GATEWAY}/v1/events/${encodeURIComponent(eventId)}/${feed}`).catch(() => null),
+    maxAgeMs,
   );
 }
 

@@ -5,6 +5,7 @@ import { useOdds } from "@/components/odds";
 import { formatCount, formatMoney } from "@/lib/markets/format";
 import { poll } from "@/lib/markets/poll";
 import type { BookLevel, Depth, Platform } from "@/lib/markets/types";
+import { follow } from "@/lib/realtime/client";
 import type { Side } from "@/lib/trading/pricing";
 
 const LEVELS = 6;
@@ -34,20 +35,26 @@ export function OrderBook({
   const [tab, setTab] = useState<"book" | "trades">("book");
   const url = `/api/markets/${platform}/${encodeURIComponent(eventId)}/depth?contract=${encodeURIComponent(contractId)}`;
 
+  // The book and tape arrive over the socket as they change. Without one, they
+  // are asked for at once and then every four seconds, as they always were.
   useEffect(() => {
-    let stopped = false;
     setDepth(null);
     setStale(false);
-    fetch(url, { cache: "no-store" })
-      .then((response) => (response.ok ? (response.json() as Promise<Depth>) : Promise.reject(new Error("depth"))))
-      .then((body) => !stopped && setDepth(body))
-      .catch(() => !stopped && setStale(true));
-    const stop = poll<Depth>(url, 4_000, setDepth, setStale);
-    return () => {
-      stopped = true;
-      stop();
-    };
-  }, [url]);
+    // An answer that was asked for can land after a newer one that was sent.
+    const take = (next: Depth) => setDepth((current) => (current && current.fetchedAt > next.fetchedAt ? current : next));
+    return follow({ kind: "depth", platform, eventId, contractId }, { update: take, stale: setStale }, () => {
+      let stopped = false;
+      fetch(url, { cache: "no-store" })
+        .then((response) => (response.ok ? (response.json() as Promise<Depth>) : Promise.reject(new Error("depth"))))
+        .then((body) => !stopped && take(body))
+        .catch(() => !stopped && setStale(true));
+      const stop = poll<Depth>(url, 4_000, take, setStale);
+      return () => {
+        stopped = true;
+        stop();
+      };
+    });
+  }, [platform, eventId, contractId, url]);
 
   const asks = depth?.book.asks.slice(0, LEVELS) ?? [];
   const bids = depth?.book.bids.slice(0, LEVELS) ?? [];

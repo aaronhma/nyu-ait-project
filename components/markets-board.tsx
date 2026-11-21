@@ -1,13 +1,15 @@
 "use client";
 
-import { LayoutGrid, List, Search, X } from "lucide-react";
+import { LayoutGrid, List, LoaderCircle, Search, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   createContext,
   useContext,
   useEffect,
+  useEffectEvent,
   useMemo,
+  useOptimistic,
   useRef,
   useState,
   useTransition,
@@ -26,11 +28,12 @@ import { formatChance, formatClock, formatClose, formatVolume } from "@/lib/mark
 import { hasScore } from "@/lib/markets/live-model";
 import { chanceOf } from "@/lib/markets/model";
 import { poll } from "@/lib/markets/poll";
-import { boardApiHref, boardHref, tradeHref } from "@/lib/markets/query";
+import { boardApiHref, boardHref, boardQueryOf, tradeHref } from "@/lib/markets/query";
 import {
   CATEGORIES,
   CATEGORY_LABELS,
   MAX_PAGES,
+  MAX_SEARCH,
   SORT_LABELS,
   SORTS,
   VENUE_LABELS,
@@ -39,6 +42,8 @@ import {
   type BoardQuery,
   type ListedEvent,
 } from "@/lib/markets/types";
+import { follow } from "@/lib/realtime/client";
+import { applyBoardChange } from "@/lib/realtime/quotes";
 import type { BoardHolding } from "@/lib/trading/portfolio";
 import type { Side } from "@/lib/trading/pricing";
 import type { BoardWatch, EventWatch } from "@/lib/watchlists/store";
@@ -47,7 +52,13 @@ const focusRing = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-
 
 // Filter changes run in a transition, so the current board stays on screen
 // (dimmed) until the next one is ready, instead of the page going blank.
-const NavContext = createContext<(href: string) => void>(() => {});
+// "replace" puts the new address in place of the current one, so Back does
+// not return to it.
+type Navigate = (href: string, how?: "push" | "replace") => void;
+const NavContext = createContext<Navigate>(() => {});
+
+// How long the typing must pause before the board searches for it.
+const SEARCH_PAUSE = 250;
 
 function NavLink({
   href,
@@ -85,14 +96,39 @@ export function MarketsBoard({
   const [board, setBoard] = useState(initial);
   const [stale, setStale] = useState(false);
   const [pending, startTransition] = useTransition();
+  // The filters on their way, while their board loads: the controls show a
+  // choice the moment it is made, and the next choice builds on it. `query`
+  // stays what the board on screen was asked for.
+  const [chosen, choose] = useOptimistic(query);
 
-  useEffect(() => {
+  // A board from the server takes the place of the one on screen in the same
+  // render, so one search's results are never drawn under the next one's name.
+  const [loaded, setLoaded] = useState(initial);
+  if (loaded !== initial) {
+    setLoaded(initial);
     setBoard(initial);
     setStale(false);
-  }, [initial]);
+  }
 
+  // The board's prices and scores arrive over the socket as they move. Without
+  // one, the page asks for the board every fifteen seconds, as it always has.
+  // A fresh render from the server (`initial`) follows again, so the socket
+  // sends the whole board and the changes after it apply to what is on screen.
   const apiHref = boardApiHref(query);
-  useEffect(() => poll<Board>(apiHref, 15_000, setBoard, setStale), [apiHref]);
+  const { q, venue, category, sort, page } = query;
+  useEffect(
+    () =>
+      follow(
+        { kind: "board", query: { q, venue, category, sort, page } },
+        {
+          update: (change, at) => setBoard((current) => applyBoardChange(current, change, at)),
+          beat: (at) => setBoard((current) => ({ ...current, fetchedAt: at })),
+          stale: setStale,
+        },
+        () => poll<Board>(apiHref, 15_000, setBoard, setStale),
+      ),
+    [apiHref, q, venue, category, sort, page, initial],
+  );
 
   const held = useMemo(() => {
     const byEvent = new Map<string, BoardHolding[]>();
@@ -103,21 +139,27 @@ export function MarketsBoard({
     return byEvent;
   }, [holdings]);
 
-  const navigate = (href: string) => startTransition(() => router.push(href, { scroll: false }));
+  const navigate: Navigate = (href, how = "push") =>
+    startTransition(() => {
+      choose(boardQueryOf(href));
+      router[how](href, { scroll: false });
+    });
   const filtered = query.q !== "" || query.venue !== "all" || query.category !== "all";
+  // A search is on its way, and the board on screen is still the last one's.
+  const searching = pending && chosen.q !== query.q;
 
   return (
     <NavContext value={navigate}>
-      <Toolbar query={query} />
+      <Toolbar query={chosen} searching={searching} />
 
       <nav aria-label="Categories" className="mt-5 border-b border-line">
         <ul className="-mb-px flex gap-6 overflow-x-auto [scrollbar-width:none]">
           {CATEGORIES.map((category) => {
-            const active = query.category === category;
+            const active = chosen.category === category;
             return (
               <li key={category} className="shrink-0">
                 <NavLink
-                  href={boardHref(query, { category })}
+                  href={boardHref(chosen, { category })}
                   aria-current={active ? "page" : undefined}
                   className={`block border-b-2 pt-1 pb-2.5 text-sm whitespace-nowrap ${focusRing} ${
                     active ? "border-ink font-medium text-ink" : "border-transparent text-muted hover:text-ink"
@@ -133,12 +175,20 @@ export function MarketsBoard({
 
       <div className="mt-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-sm text-muted">
         <p aria-live="polite">
-          <span className="num text-ink">{board.events.length}</span>{" "}
-          {board.events.length === 1 ? "market" : "markets"}
-          {query.q && (
+          {searching && chosen.q ? (
             <>
-              {" "}
-              matching <span className="text-ink">&ldquo;{query.q}&rdquo;</span>
+              Searching for <span className="text-ink">&ldquo;{chosen.q}&rdquo;</span>&hellip;
+            </>
+          ) : (
+            <>
+              <span className="num text-ink">{board.events.length}</span>{" "}
+              {board.events.length === 1 ? "market" : "markets"}
+              {query.q && (
+                <>
+                  {" "}
+                  matching <span className="text-ink">&ldquo;{query.q}&rdquo;</span>
+                </>
+              )}
             </>
           )}
         </p>
@@ -165,7 +215,8 @@ export function MarketsBoard({
             searched={query.q !== ""}
             clearHref={filtered ? boardHref(query, { q: "", venue: "all", category: "all" }) : null}
           />
-        ) : query.view === "grid" ? (
+        ) : chosen.view === "grid" ? (
+          // The layout is the page's own to draw, so it changes at once.
           <Grid events={board.events} watch={watch} held={held} />
         ) : (
           <Table events={board.events} watch={watch} held={held} />
@@ -186,12 +237,37 @@ export function MarketsBoard({
   );
 }
 
-function Toolbar({ query }: { query: BoardQuery }) {
+function Toolbar({ query, searching }: { query: BoardQuery; searching: boolean }) {
   const navigate = useContext(NavContext);
   const input = useRef<HTMLInputElement>(null);
   const [text, setText] = useState(query.q);
+  const wanted = text.trim();
 
-  useEffect(() => setText(query.q), [query.q]);
+  // The box follows the address when the search changes there: Back, or
+  // "Clear filters". An address that is only catching up with the box leaves
+  // the typing alone, whatever has been typed since.
+  const [followed, setFollowed] = useState(query.q);
+  if (followed !== query.q) {
+    setFollowed(query.q);
+    if (wanted !== query.q) setText(query.q);
+  }
+
+  // Refining a search takes its place in the history, so Back leaves the
+  // search instead of stepping through each pause in the typing. Starting one
+  // and clearing one are steps of their own.
+  function search(q: string) {
+    if (q === query.q) return;
+    navigate(boardHref(query, { q }), q && query.q ? "replace" : "push");
+  }
+
+  // Searches as you type, once the typing pauses. One letter is in half of
+  // everything, so it waits for another, or for Enter.
+  const paused = useEffectEvent(() => search(wanted));
+  useEffect(() => {
+    if (wanted === query.q || wanted.length === 1) return;
+    const timer = window.setTimeout(paused, SEARCH_PAUSE);
+    return () => window.clearTimeout(timer);
+  }, [wanted, query.q]);
 
   // "/" jumps to search, as on most market sites.
   useEffect(() => {
@@ -216,18 +292,27 @@ function Toolbar({ query }: { query: BoardQuery }) {
         className="relative min-w-0 grow basis-full sm:basis-72"
         onSubmit={(event) => {
           event.preventDefault();
-          navigate(boardHref(query, { q: text.trim() }));
+          search(wanted);
         }}
       >
         <label className="sr-only" htmlFor="market-search">
           Search markets
         </label>
-        <Search aria-hidden className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted" />
+        {searching ? (
+          <LoaderCircle
+            aria-hidden
+            className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted motion-safe:animate-spin"
+          />
+        ) : (
+          <Search aria-hidden className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted" />
+        )}
         <input
           ref={input}
           id="market-search"
           name="q"
           type="search"
+          enterKeyHint="search"
+          maxLength={MAX_SEARCH}
           value={text}
           onChange={(event) => setText(event.target.value)}
           onKeyDown={(event) => {
@@ -243,7 +328,7 @@ function Toolbar({ query }: { query: BoardQuery }) {
             aria-label="Clear search"
             onClick={() => {
               setText("");
-              if (query.q) navigate(boardHref(query, { q: "" }));
+              search("");
               input.current?.focus();
             }}
             className={`absolute top-1/2 right-2 grid size-6 -translate-y-1/2 place-items-center rounded text-muted hover:text-ink ${focusRing}`}
@@ -269,7 +354,11 @@ function Toolbar({ query }: { query: BoardQuery }) {
       <Select
         label="Sort by"
         value={query.sort}
-        options={SORTS.map((sort) => ({ value: sort, label: SORT_LABELS[sort] }))}
+        // "Best match" is an order for a search's results.
+        options={SORTS.filter((sort) => sort !== "relevance" || query.q !== "").map((sort) => ({
+          value: sort,
+          label: SORT_LABELS[sort],
+        }))}
         onChange={(sort) => navigate(boardHref(query, { sort }))}
         className={`h-9 min-w-34 rounded-md border border-line bg-paper pr-2.5 pl-3 text-sm text-ink hover:border-muted ${focusRing}`}
       />

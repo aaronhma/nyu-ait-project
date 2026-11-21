@@ -4,18 +4,24 @@ import {
   categoryKey,
   chanceOf,
   chartMark,
+  bySeries,
   interleave,
   markOf,
-  matchesQuery,
+  matchSeries,
   midOf,
   parseKalshiEvent,
+  parseKalshiEvents,
   parseKalshiSearch,
+  parseKalshiSeries,
   parsePolymarketEvent,
+  parsePolymarketSeries,
   picturesOf,
+  rankSearch,
   resolutionOf,
   withPictures,
 } from "./model";
-import { isEventId, marketPath, parseBoardQuery } from "./query";
+import { boardHref, boardQueryOf, isEventId, marketPath, parseBoardQuery } from "./query";
+import type { ListedEvent } from "./types";
 
 describe("prices", () => {
   it("prints cents and a whole-number chance", () => {
@@ -196,8 +202,6 @@ describe("polymarket events", () => {
     expect(event?.yesBid).toBe(0.61);
     expect(event?.chance).toBeCloseTo(0.62);
     expect(event?.categoryKey).toBe("economics");
-    expect(event && matchesQuery(event, "fed")).toBe(true);
-    expect(event && matchesQuery(event, "coria")).toBe(false);
     const implied = parsePolymarketEvent({
       id: 124116,
       title: "Fed Funds Rate at the End of 2027?",
@@ -216,23 +220,268 @@ describe("polymarket events", () => {
     expect(implied?.yesBid).toBeNull();
   });
 
-  it("does not treat a name that starts with the same letters as a match", () => {
+  it("files an event under its tags and its teams' names", () => {
     const event = parsePolymarketEvent({
-      id: 9,
-      title: "Federico Coria vs Valerio Aboian",
+      id: 283487,
+      title: "LA Lakers vs. NO Pelicans",
       category: "sports",
-      markets: [
+      tags: [{ label: "NBA" }, { label: "Basketball" }, { label: "NBA" }, { slug: "unlabelled" }],
+      teams: [
+        { name: "Los Angeles Lakers", alias: "Los Angeles Lakers" },
+        { name: "New Orleans Pelicans", alias: "" },
+      ],
+      markets: [{ slug: "lal-no", active: true }],
+    });
+    expect(event?.tags).toEqual(["NBA", "Basketball", "Los Angeles Lakers", "New Orleans Pelicans"]);
+  });
+});
+
+describe("search", () => {
+  const kalshi = (id: string, title: string, outcomes: string[] = ["Yes"], more: Record<string, unknown> = {}) =>
+    parseKalshiSearch({
+      current_page: [
         {
-          slug: "coria",
-          title: "Federico Coria",
-          active: true,
-          bestBidQuote: { value: "0.4600" },
-          bestAskQuote: { value: "0.4700" },
+          event_ticker: id,
+          event_title: title,
+          category: "Sports",
+          markets: outcomes.map((label, index) => ({ ticker: `${id}-${index}`, yes_subtitle: label, status: "active" })),
+          ...more,
         },
       ],
+    })[0];
+  const polymarket = (id: number, title: string, outcomes: string[] = ["Yes"], more: Record<string, unknown> = {}) =>
+    parsePolymarketEvent({
+      id,
+      title,
+      category: "sports",
+      markets: outcomes.map((label, index) => ({ slug: `m${id}-${index}`, title: label, active: true })),
+      ...more,
+    }) as ListedEvent;
+  const found = (events: ListedEvent[]) => ({ found: events, series: [] });
+  const none = found([]);
+  const titles = (events: ListedEvent[]) => events.map((event) => `${event.platform}: ${event.title}`);
+
+  it("lists title matches first, then outcome matches, with the venues taking turns", () => {
+    const ranked = rankSearch(
+      "lakers",
+      found([
+        kalshi("KXNBA-27", "NBA Champion", ["SA Spurs", "LA Lakers"]),
+        kalshi("KXNBAGAME-1", "UTA Jazz vs LA Lakers"),
+        // Kalshi found this one by a nickname it does not list.
+        kalshi("KXNCAAMB-1", "Mercyhurst vs Western Illinois", ["Mercyhurst", "Western Illinois"]),
+        kalshi("KXNBAWINS-27LAL", "NBA: LA Lakers Total Wins"),
+      ]),
+      found([
+        polymarket(1, "Roosevelt (W) vs. Northern Illinois (W)", ["Lakers"]),
+        polymarket(2, "LA Lakers vs. NO Pelicans"),
+        polymarket(3, "LA Lakers vs. HOU Rockets"),
+        polymarket(4, "LA Lakers vs. SA Spurs"),
+      ]),
+    );
+    expect(titles(ranked)).toEqual([
+      "kalshi: UTA Jazz vs LA Lakers",
+      "polymarketus: LA Lakers vs. NO Pelicans",
+      "kalshi: NBA: LA Lakers Total Wins",
+      "polymarketus: LA Lakers vs. HOU Rockets",
+      "polymarketus: LA Lakers vs. SA Spurs",
+      "kalshi: NBA Champion",
+      "polymarketus: Roosevelt (W) vs. Northern Illinois (W)",
+      "kalshi: Mercyhurst vs Western Illinois",
+    ]);
+  });
+
+  it("drops Polymarket results that miss a word, or only sound like one", () => {
+    const ranked = rankSearch(
+      "taylor swift",
+      none,
+      found([
+        // Both words, in two of its outcomes: kept, after the title that has them.
+        polymarket(1, "Week 11 Rushing Yards Leader", ["D'Andre Swift", "Jonathan Taylor Jr."]),
+        polymarket(2, "Week 11 RB Rushing TDs Leader", ["D'Andre Swift"]),
+        polymarket(3, "Taylor Swift Number of Chiefs Games Attended"),
+      ]),
+    );
+    expect(titles(ranked)).toEqual([
+      "polymarketus: Taylor Swift Number of Chiefs Games Attended",
+      "polymarketus: Week 11 Rushing Yards Leader",
+    ]);
+    expect(rankSearch("recession", none, found([polymarket(4, "Mike Evans Regular Season Receptions")]))).toEqual([]);
+    expect(rankSearch("  ", none, found([polymarket(5, "Anything")]))).toEqual([]);
+  });
+
+  it("puts a word found whole before one that only starts a longer word", () => {
+    const fed = polymarket(1, "Fed Decision in December");
+    const tagged = polymarket(2, "Jerome Powell Announced Out?", ["Yes"], { tags: [{ label: "Fed" }] });
+    const federico = polymarket(3, "Federico Coria vs Valerio Aboian", ["Federico Coria"]);
+    // "Federico" starts with "fed", so it is listed, after everything about the Fed.
+    expect(rankSearch("fed", none, found([federico, tagged, fed]))).toEqual([fed, tagged, federico]);
+    // A search is read while it is typed.
+    expect(rankSearch("fede", none, found([federico, fed]))).toEqual([federico]);
+    expect(rankSearch("presid", none, found([polymarket(4, "2028 Presidential Election Winner")]))).toHaveLength(1);
+    expect(rankSearch("coria", none, found([federico, fed]))).toEqual([federico]);
+
+    const bitcoin = polymarket(5, "When will Bitcoin hit $150k?");
+    expect(rankSearch("bitc", none, found([bitcoin]))).toEqual([bitcoin]);
+    // A plural finds its singular.
+    const cut = polymarket(6, "Fed Rate Cut in 2026?");
+    expect(rankSearch("rate cuts", none, found([cut, bitcoin]))).toEqual([cut]);
+    // One letter does not start a word: it would start half of them.
+    expect(rankSearch("b", none, found([bitcoin]))).toEqual([]);
+  });
+
+  it("reads a number apart from the letters beside it", () => {
+    const quarter = polymarket(1, "BTC Up or Down 15m");
+    const house = polymarket(2, "CA-15 House Election Margin of Victory");
+    const hit = polymarket(3, "When will Bitcoin hit $150k?");
+    // "15" is whole in "15m" and "CA-15", and only the start of "150".
+    expect(rankSearch("15", none, found([hit, quarter, house]))).toEqual([quarter, house, hit]);
+    expect(rankSearch("15m", none, found([hit, quarter, house]))).toEqual([quarter]);
+    expect(rankSearch("btc15m", none, found([hit, quarter, house]))).toEqual([quarter]);
+    expect(rankSearch("$150K", none, found([hit, quarter]))).toEqual([hit]);
+  });
+
+  it("finds an event by its tags, and reads past accents and punctuation", () => {
+    const hourly = polymarket(1, "BTC Price at 3:00PM ET", ["$59,700 or above"], { tags: [{ label: "Bitcoin" }] });
+    const yearly = polymarket(2, "Bitcoin price at the end of 2026?");
+    expect(rankSearch("bitcoin", none, found([hourly, yearly]))).toEqual([yearly, hourly]);
+
+    const nyc = kalshi("KXHIGHNY-26NOV21", "Highest temperature in New York City today?", ["64° to 65°"], {
+      category: "Climate and Weather",
+      series_title: "Highest temperature in NYC",
     });
-    expect(event && matchesQuery(event, "fed")).toBe(false);
-    expect(event && matchesQuery(event, "coria")).toBe(true);
+    const elsewhere = kalshi("KXRAIN-26NOV21", "Where will it rain today?", ["San Francisco"]);
+    // Its series' name says "NYC", and its category "Weather".
+    expect(rankSearch("nyc weather", found([elsewhere, nyc]), none)).toEqual([nyc, elsewhere]);
+
+    const show = polymarket(3, "Halftime Show Performers", ["Beyoncé", "Jay-Z"]);
+    expect(rankSearch("BEYONCE jay-z", none, found([show]))).toEqual([show]);
+    expect(rankSearch("lakers vs. spurs", none, found([polymarket(4, "LA Lakers vs SA Spurs")]))).toHaveLength(1);
+  });
+
+  it("leads each venue's turn with the series a search names", () => {
+    const doge = kalshi("KXDOGE15M-1", "DOGE 15 min · $0.05 target");
+    const catalog = parseKalshiSeries({
+      series: [
+        { ticker: "KXETH15M", title: "ETH 15 min", category: "Crypto", tags: ["Ethereum"], volume_fp: "2201768209.00" },
+        { ticker: "KXBTC15M", title: "BTC 15 min", category: "Crypto", tags: ["Bitcoin"], volume_fp: "37457497389.00" },
+      ],
+    });
+    // Kalshi's site names an event and its markets by `ticker` and
+    // `ticker_name`, and sends the events of several series in order of time.
+    const listed = parseKalshiEvents(
+      {
+        events: [
+          {
+            ticker: "KXETH15M-1",
+            series_ticker: "KXETH15M",
+            title: "ETH Up or Down - 15 minutes",
+            category: "Crypto",
+            markets: [{ ticker_name: "KXETH15M-1-30", status: "active" }],
+          },
+          {
+            ticker: "KXBTC15M-1",
+            series_ticker: "KXBTC15M",
+            title: "BTC Up or Down - 15 minutes",
+            sub_title: "Nov 21 - 2:30PM EST to 2:45PM EST",
+            category: "Crypto",
+            markets: [
+              {
+                ticker_name: "KXBTC15M-1-30",
+                yes_sub_title: "Target Price: $60,182.05",
+                status: "active",
+                yes_bid_dollars: "0.3600",
+                volume_24h_contracts_fp: "1048610.00",
+                close_date: "2026-11-21T19:45:00Z",
+                open_date: "2026-11-21T19:30:00Z",
+              },
+            ],
+          },
+          { ticker: "KXBTC15M-2", series_ticker: "KXBTC15M", title: "BTC Up or Down - 15 minutes", markets: [{ ticker_name: "KXBTC15M-2-45", status: "active" }] },
+          // Not listed: it has no markets.
+          { ticker: "KXSOL15M-1", title: "SOL Up or Down - 15 minutes", markets: [] },
+        ],
+      },
+      catalog,
+    );
+    expect(listed.map((event) => event.eventId)).toEqual(["KXETH15M-1", "KXBTC15M-1", "KXBTC15M-2"]);
+    // The series take turns, in the order they were asked for.
+    const named = matchSeries("15", catalog, 8);
+    expect(bySeries(listed, named, 6).map((event) => event.eventId)).toEqual(["KXBTC15M-1", "KXETH15M-1", "KXBTC15M-2"]);
+    const [btc, eth] = bySeries(listed, named, 1);
+    expect(btc).toMatchObject({
+      eventId: "KXBTC15M-1",
+      subtitle: "Target Price: $60,182.05",
+      leadId: "KXBTC15M-1-30",
+      yesBid: 0.36,
+      volume: 1048610,
+      closeTime: "2026-11-21T19:45:00Z",
+      openTime: "2026-11-21T19:30:00Z",
+      tags: ["Nov 21 - 2:30PM EST to 2:45PM EST", "BTC 15 min", "Bitcoin"],
+    });
+    expect(eth.tags).toEqual(["ETH 15 min", "Ethereum"]);
+
+    const house = polymarket(1, "CA-15 House Election Margin of Victory");
+    const quarter = polymarket(2, "BTC Up or Down 15m");
+    const ranked = rankSearch("15", { found: [doge], series: [btc, eth] }, { found: [house], series: [quarter] });
+    expect(titles(ranked)).toEqual([
+      "kalshi: BTC Up or Down - 15 minutes",
+      "polymarketus: BTC Up or Down 15m",
+      "kalshi: DOGE 15 min · $0.05 target",
+      "polymarketus: CA-15 House Election Margin of Victory",
+      "kalshi: ETH Up or Down - 15 minutes",
+    ]);
+
+    // On both lists, an event is listed once: the series' quotes, which are
+    // of the moment, with the pictures and tags the venue's search sent.
+    const picture = { src: "https://assets.kalshi.com/btc.webp", dark: null };
+    const sent = { ...btc, yesBid: 0, images: [picture], tags: ["Trending"] };
+    const once = rankSearch("btc 60,182", { found: [sent], series: [btc, eth] }, none);
+    expect(once).toHaveLength(1);
+    expect(once[0]).toMatchObject({ yesBid: 0.36, images: [picture] });
+    expect(once[0].tags).toEqual([...btc.tags, "Trending"]);
+    // A series' event that lacks the words is our guess, not the venue's, and goes.
+    expect(rankSearch("lakers", { found: [doge], series: [btc] }, none)).toEqual([doge]);
+  });
+
+  it("picks the series a search names, the most traded first", () => {
+    const series = [
+      ...parseKalshiSeries({
+        series: [
+          { ticker: "KXDOGE15M", title: "DOGE 15 min", category: "Crypto", tags: ["Crypto", "DOGE", "15 min"], volume_fp: "538897387.00" },
+          { ticker: "KXBTC15M", title: "BTC 15 min", category: "Crypto", tags: ["Crypto", "BTC", "15 min", "Bitcoin"], volume_fp: "37457497389.00" },
+          { ticker: "KXBTCMAX150", title: "When will bitcoin hit 150k?", category: "Crypto", tags: ["BTC"], volume_fp: "37000000.00" },
+          { ticker: "KXHIGHNY", title: "Highest temperature in NYC", category: "Climate and Weather", volume_fp: "157000000.00" },
+          { ticker: "KXMVESPORTS", title: "Combo", category: "Sports" },
+          { title: "No ticker" },
+        ],
+      }),
+    ];
+    const ids = (q: string, limit = 8) => matchSeries(q, series, limit).map((item) => item.id);
+    expect(series).toHaveLength(4);
+    expect(series[1]).toMatchObject({ categoryKey: "crypto", tags: ["BTC 15 min", "Crypto", "BTC", "15 min", "Bitcoin"] });
+    // "150" only starts with "15", so it comes after the series that say "15".
+    expect(ids("15")).toEqual(["KXBTC15M", "KXDOGE15M", "KXBTCMAX150"]);
+    expect(ids("15", 1)).toEqual(["KXBTC15M"]);
+    expect(ids("btc15min")).toEqual(["KXBTC15M"]);
+    expect(ids("bitcoin")).toEqual(["KXBTC15M", "KXBTCMAX150"]);
+    expect(ids("KXHIGHNY")).toEqual(["KXHIGHNY"]);
+    expect(ids("weather nyc")).toEqual(["KXHIGHNY"]);
+    expect(ids("lakers")).toEqual([]);
+    expect(ids("")).toEqual([]);
+
+    const theirs = parsePolymarketSeries({
+      series: [
+        { id: "590", slug: "eth-updown-15m", title: "ETH Up or Down (15m)" },
+        { id: 375, slug: "btc-updown-15m", title: "Bitcoin Up or Down (15m)" },
+        { id: "13", slug: "oscars-2026", title: "Oscars 2026" },
+        { slug: "no-id", title: "No id" },
+      ],
+    });
+    expect(theirs).toHaveLength(3);
+    expect(theirs[1]).toMatchObject({ id: "375", slug: "btc-updown-15m" });
+    // Polymarket US publishes no volume, so the longest-standing series leads.
+    expect(matchSeries("15", theirs, 8).map((item) => item.id)).toEqual(["375", "590"]);
+    expect(matchSeries("btc", theirs, 8).map((item) => item.title)).toEqual(["Bitcoin Up or Down (15m)"]);
   });
 });
 
@@ -462,7 +711,7 @@ describe("board query", () => {
       q: "Fed",
       venue: "all",
       category: "sports",
-      sort: "volume",
+      sort: "relevance",
       page: 1,
       view: "grid",
     });
@@ -471,6 +720,7 @@ describe("board query", () => {
       page: 5,
       view: "list",
     });
+    expect(parseBoardQuery({ q: "x".repeat(200) }).q).toHaveLength(80);
     expect(isEventId("polymarketus", "122355")).toBe(true);
     expect(isEventId("polymarketus", "fed-decision")).toBe(false);
     expect(isEventId("kalshi", "KXHIGHNY-26OCT28")).toBe(true);
@@ -478,6 +728,40 @@ describe("board query", () => {
     expect(marketPath("kalshi", "KXHIGHNY-26OCT28")).toBe("/markets/kalshi/KXHIGHNY-26OCT28");
     expect(categoryKey("Climate and Weather")).toBe("climate");
     expect(interleave(["a"], ["b", "c"])).toEqual(["a", "b", "c"]);
+    expect(interleave(["a", "d"], [], ["b"], ["c", "e", "f"])).toEqual(["a", "b", "c", "d", "e", "f"]);
+    expect(interleave()).toEqual([]);
+  });
+
+  it("orders a search by best match, unless another order was chosen", () => {
+    expect(parseBoardQuery({ q: "fed" }).sort).toBe("relevance");
+    expect(parseBoardQuery({ q: "fed", sort: "volume" }).sort).toBe("volume");
+    // There is no best match without a search.
+    expect(parseBoardQuery({ sort: "relevance" }).sort).toBe("volume");
+
+    const board = parseBoardQuery({});
+    expect(boardHref(board, { q: "fed" })).toBe("/markets?q=fed");
+    expect(boardQueryOf(boardHref(board, { q: "fed" })).sort).toBe("relevance");
+
+    const searching = parseBoardQuery({ q: "fed", page: "2", view: "list" });
+    expect(boardHref(searching, { q: "fed rate" })).toBe("/markets?q=fed+rate&view=list");
+    expect(boardHref(searching, { q: "" })).toBe("/markets?view=list");
+    expect(boardQueryOf(boardHref(searching, { q: "" })).sort).toBe("volume");
+    expect(boardHref(searching, { sort: "volume" })).toBe("/markets?q=fed&sort=volume&view=list");
+    expect(boardHref(searching, { page: 3 }, "/api/markets")).toBe("/api/markets?q=fed&page=3&view=list");
+
+    // A chosen order outlasts the search it was chosen in, and the next one.
+    const closing = parseBoardQuery({ q: "fed", sort: "closing" });
+    expect(boardHref(closing, { q: "lakers" })).toBe("/markets?q=lakers&sort=closing");
+    expect(boardHref(closing, { q: "" })).toBe("/markets?sort=closing");
+    const byVolume = parseBoardQuery({ q: "fed", sort: "volume" });
+    expect(boardHref(byVolume, { category: "economics" })).toBe("/markets?q=fed&category=economics&sort=volume");
+    expect(boardHref(byVolume, { q: "" })).toBe("/markets");
+  });
+
+  it("reads the filters back out of a board's address", () => {
+    const query = parseBoardQuery({ q: "nyc weather", venue: "kalshi", category: "climate", page: "2", view: "list" });
+    expect(boardQueryOf(boardHref(query, { page: 2 }))).toEqual(query);
+    expect(boardQueryOf("/markets")).toEqual(parseBoardQuery({}));
   });
 });
 

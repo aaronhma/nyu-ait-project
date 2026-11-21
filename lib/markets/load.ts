@@ -1,29 +1,48 @@
 import "server-only";
 
-import { cached } from "./cache";
+import { cached, lasting } from "./cache";
 import { withKalshiScores } from "./live";
 import {
+  bySeries,
   chanceOf,
   interleave,
-  matchesQuery,
+  matchSeries,
   parseKalshiEvent,
+  parseKalshiEvents,
   parseKalshiSearch,
+  parseKalshiSeries,
   parsePolymarketEvent,
   parsePolymarketList,
+  parsePolymarketSeries,
   picturesOf,
+  rankSearch,
   withPictures,
   type EventPictures,
+  type SearchResults,
+  type Series,
 } from "./model";
 import { isEventId, isPlatform } from "./query";
+import { jsonItems } from "./stream";
 import type { Board, BoardQuery, CategoryFilter, GameRef, ListedEvent, Platform, SortKey } from "./types";
 
 const KALSHI_TRADE = "https://external-api.kalshi.com/trade-api/v2";
 // The documented trade API cannot sort or search by text. This is the public
 // catalog Kalshi's own site searches, and it already includes yes prices.
-const KALSHI_SEARCH = "https://api.elections.kalshi.com/v1/search/series";
+const KALSHI_SITE = "https://api.elections.kalshi.com/v1";
+const KALSHI_SEARCH = `${KALSHI_SITE}/search/series`;
 const POLY_GATEWAY = "https://gateway.polymarket.us";
 // Events asked of each venue per page of the board.
 const PAGE = 12;
+// A search also opens the series it names: this many on each venue, and this
+// many open events of each. A venue is asked for them all at once.
+const SERIES = 8;
+const SERIES_EVENTS = 6;
+const SERIES_PAGE = 36;
+// The venues' lists of series change a few times a day.
+const CATALOG_FRESH = 60 * 60_000;
+// A search waits this long for a list of series that is still loading, then
+// goes on without it.
+const CATALOG_WAIT = 2_500;
 
 const KALSHI_CATEGORIES: Record<CategoryFilter, string[]> = {
   all: [],
@@ -45,9 +64,11 @@ const POLY_CATEGORIES: Record<CategoryFilter, string[]> = {
   climate: ["climate", "weather"],
 };
 
-export function loadBoard(query: BoardQuery) {
+// `maxAgeMs`, here and on loadEvent, is for the live feeds: how old a kept
+// answer may be. Pages leave it out and take whatever is still fresh.
+export function loadBoard(query: BoardQuery, maxAgeMs?: number) {
   const key = `board:${query.venue}:${query.category}:${query.sort}:${query.page}:${query.q.toLowerCase()}`;
-  return cached(key, 12_000, () => fetchBoard(query));
+  return cached(key, 12_000, () => fetchBoard(query), maxAgeMs);
 }
 
 // Kalshi's busiest open events by 24-hour volume, busiest first. Its search
@@ -104,9 +125,9 @@ export function loadEventPictures(platform: Platform, eventId: string): Promise<
 }
 
 // Null for an unknown platform, a malformed id, or an event the exchange does not list.
-export function loadEvent(platform: string, eventId: string): Promise<ListedEvent | null> {
+export function loadEvent(platform: string, eventId: string, maxAgeMs?: number): Promise<ListedEvent | null> {
   if (!isPlatform(platform) || !isEventId(platform, eventId)) return Promise.resolve(null);
-  return cached(`event:${platform}:${eventId}`, 8_000, () => fetchEvent(platform, eventId));
+  return cached(`event:${platform}:${eventId}`, 8_000, () => fetchEvent(platform, eventId), maxAgeMs);
 }
 
 async function fetchBoard(query: BoardQuery): Promise<Board> {
@@ -116,11 +137,14 @@ async function fetchBoard(query: BoardQuery): Promise<Board> {
   ]);
   const inCategory = (event: ListedEvent) =>
     query.category === "all" || event.categoryKey === query.category;
-  // Kalshi searched by text already. Polymarket's search is looser, so check the words here.
-  const events = interleave(
-    kalshi.events.filter(inCategory),
-    poly.events.filter((event) => inCategory(event) && matchesQuery(event, query.q)),
-  );
+  const listed = ({ found, series }: SearchResults): SearchResults => ({
+    found: found.filter(inCategory),
+    series: series.filter(inCategory),
+  });
+  // A search lists its best matches first. Without one, the venues take turns.
+  const events = query.q
+    ? rankSearch(query.q, listed(kalshi.results), listed(poly.results))
+    : interleave(listed(kalshi.results).found, listed(poly.results).found);
   const size = PAGE * query.page;
 
   return {
@@ -128,14 +152,16 @@ async function fetchBoard(query: BoardQuery): Promise<Board> {
     events: await withKalshiScores(sortEvents(events, query.sort).slice(0, size * 2)),
     fetchedAt: new Date().toISOString(),
     errors: [kalshi.error, poly.error].filter((error): error is string => Boolean(error)),
-    hasMore: kalshi.events.length >= size || poly.events.length >= size,
+    hasMore: kalshi.results.found.length >= size || poly.results.found.length >= size,
   };
 }
 
-// Sorts what the venues sent, which is their busiest events. Ties keep the
-// interleaved order, so neither venue crowds out the other.
+// Sorts what the venues sent, which is their busiest events, or a search's
+// results. Ties keep the order they came in: the venues' turns, or a search's
+// best matches first. That is also the order "Best match" asks for.
 function sortEvents(events: ListedEvent[], sort: SortKey) {
-  const key: Record<SortKey, (event: ListedEvent) => number> = {
+  if (sort === "relevance") return events;
+  const key: Record<Exclude<SortKey, "relevance">, (event: ListedEvent) => number> = {
     volume: (event) => -(event.volume ?? 0),
     closing: (event) => Date.parse(event.closeTime ?? "") || Number.POSITIVE_INFINITY,
     tossup: (event) => (event.chance == null ? 1 : Math.abs(event.chance - 0.5)),
@@ -146,16 +172,129 @@ function sortEvents(events: ListedEvent[], sort: SortKey) {
 // A venue that fails or is filtered out adds no events, and a failure adds an error.
 async function settle(
   label: string,
-  task: Promise<ListedEvent[]> | null,
-): Promise<{ events: ListedEvent[]; error: string | null }> {
+  task: Promise<SearchResults> | null,
+): Promise<{ results: SearchResults; error: string | null }> {
   try {
-    return { events: (await task) ?? [], error: null };
+    return { results: (await task) ?? { found: [], series: [] }, error: null };
   } catch {
-    return { events: [], error: `${label} did not answer.` };
+    return { results: { found: [], series: [] }, error: `${label} did not answer.` };
   }
 }
 
-async function loadKalshi(query: BoardQuery) {
+// What a venue lists for the board: its busiest events, or what its search
+// finds. A search adds the open events of the series it names. Those are a
+// second way to the same markets, so the board does without them if they fail.
+async function loadKalshi(query: BoardQuery): Promise<SearchResults> {
+  const [found, series] = await Promise.all([
+    kalshiListed(query),
+    query.q ? seriesEvents(query, kalshiCatalog(), kalshiSeriesEvents).catch(() => []) : [],
+  ]);
+  return { found, series };
+}
+
+async function loadPolymarket(query: BoardQuery): Promise<SearchResults> {
+  const [found, series] = await Promise.all([
+    polymarketListed(query),
+    query.q ? seriesEvents(query, polymarketCatalog(), polymarketSeriesEvents).catch(() => []) : [],
+  ]);
+  return { found, series };
+}
+
+// The open events of the series a search names, the best series first.
+async function seriesEvents(
+  query: BoardQuery,
+  catalog: Promise<Series[] | null>,
+  open: (series: Series[]) => Promise<ListedEvent[]>,
+) {
+  const wait = new Promise<null>((resolve) => setTimeout(resolve, CATALOG_WAIT, null));
+  const all = (await Promise.race([catalog, wait])) ?? [];
+  const inCategory = (series: Series) =>
+    query.category === "all" || series.categoryKey == null || series.categoryKey === query.category;
+  const named = matchSeries(query.q, all.filter(inCategory), SERIES);
+  if (named.length === 0) return [];
+  // Searches a few letters apart name the same series, and share the answer.
+  const key = named.map((series) => series.id).sort().join(",");
+  const events = await cached(`series-events:${key}`, 15_000, () => open(named));
+  return bySeries(events, named, SERIES_EVENTS);
+}
+
+// Every series Kalshi lists, with the volume each has traded: some twenty
+// megabytes, most of it legal text. It is read as it arrives and only what
+// search needs of each series is kept, so a small server is not asked to hold
+// the whole list at once.
+function kalshiCatalog() {
+  return lasting("kalshi-series", CATALOG_FRESH, async () => {
+    const response = await request(`${KALSHI_TRADE}/series`, { include_volume: "true" }, 30_000);
+    if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`);
+    const series: Series[] = [];
+    let batch: unknown[] = [];
+    for await (const item of jsonItems(textOf(response.body), 2)) {
+      batch.push(item);
+      if (batch.length < 200) continue;
+      series.push(...parseKalshiSeries({ series: batch }));
+      batch = [];
+    }
+    series.push(...parseKalshiSeries({ series: batch }));
+    return series;
+  });
+}
+
+// A response's text, a piece at a time.
+async function* textOf(body: ReadableStream<Uint8Array>) {
+  const decoder = new TextDecoder();
+  const reader = body.getReader();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    yield decoder.decode(value, { stream: true });
+  }
+  yield decoder.decode();
+}
+
+function polymarketCatalog() {
+  return lasting("polymarket-series", CATALOG_FRESH, async () => {
+    const size = 300;
+    const series: Series[] = [];
+    // A short page is the last one.
+    for (let offset = 0; offset < size * 10; offset += size) {
+      const payload = await getJson(`${POLY_GATEWAY}/v1/series`, { limit: String(size), offset: String(offset) });
+      series.push(...parsePolymarketSeries(payload));
+      const page = (payload as { series?: unknown } | null)?.series;
+      if (!Array.isArray(page) || page.length < size) break;
+    }
+    return series;
+  });
+}
+
+// Kalshi's site lists a series' events the moment they open, which its
+// search does not, and answers for several series at once. The trade API
+// would need a request for each, and allows only a few a second.
+async function kalshiSeriesEvents(series: Series[]) {
+  const payload = await getJson(
+    `${KALSHI_SITE}/events`,
+    { series_tickers: series.map((item) => item.id).join(","), status: "open", page_size: String(SERIES_PAGE) },
+    6_000,
+  );
+  return parseKalshiEvents(payload, series).filter((event) => event.open);
+}
+
+async function polymarketSeriesEvents(series: Series[]) {
+  const payload = await getJson(
+    `${POLY_GATEWAY}/v1/events`,
+    {
+      seriesId: series.map((item) => item.id),
+      limit: String(SERIES_PAGE),
+      active: "true",
+      closed: "false",
+      orderBy: "volume",
+      orderDirection: "desc",
+    },
+    6_000,
+  );
+  return parsePolymarketList(payload).filter((event) => event.open);
+}
+
+async function kalshiListed(query: BoardQuery) {
   const categories = KALSHI_CATEGORIES[query.category];
   const size = PAGE * query.page;
   if (categories.length < 2) return kalshiSearch(query.q, size, categories[0]);
@@ -178,7 +317,7 @@ async function kalshiSearch(q: string, size: number, category?: string) {
   return parseKalshiSearch(payload).filter((event) => event.open);
 }
 
-async function loadPolymarket({ q, category, page }: BoardQuery) {
+async function polymarketListed({ q, category, page }: BoardQuery) {
   const limit = String(PAGE * page);
   const payload = q
     ? await getJson(`${POLY_GATEWAY}/v1/search`, { query: q, limit })
@@ -229,24 +368,29 @@ function kalshiGameFor(eventId: string): Promise<GameRef | null> {
   });
 }
 
-// Empty and missing params are left out. A list repeats its key. A 404 is null.
+// A 404 is null.
 async function getJson(
   base: string,
   params: Record<string, string | string[] | undefined> = {},
   timeoutMs = 12_000,
 ) {
+  const response = await request(base, params, timeoutMs);
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return response.json() as Promise<unknown>;
+}
+
+// Empty and missing params are left out. A list repeats its key.
+function request(base: string, params: Record<string, string | string[] | undefined>, timeoutMs: number) {
   const url = new URL(base);
   for (const [key, value] of Object.entries(params)) {
     for (const item of Array.isArray(value) ? value : [value]) {
       if (item) url.searchParams.append(key, item);
     }
   }
-  const response = await fetch(url, {
+  return fetch(url, {
     headers: { accept: "application/json", "user-agent": "polytrading" },
     cache: "no-store",
     signal: AbortSignal.timeout(timeoutMs),
   });
-  if (response.status === 404) return null;
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  return response.json() as Promise<unknown>;
 }

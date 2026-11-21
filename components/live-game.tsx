@@ -6,6 +6,7 @@ import { OutcomeImage } from "@/components/market-image";
 import { formatClock, formatWhen } from "@/lib/markets/format";
 import { hasScore } from "@/lib/markets/live-model";
 import { poll } from "@/lib/markets/poll";
+import { follow } from "@/lib/realtime/client";
 import {
   VENUE_LABELS,
   type LiveBody,
@@ -24,8 +25,9 @@ const ring = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visib
 // changes rarely.
 const POLL_MS = { live: 5_000, break: 10_000, pre: 30_000, final: 60_000, off: 60_000 } as const;
 
-// The game behind an event, polled while the page is open. It starts from the
-// server's first render, and asks at once when that render had none.
+// The game behind an event, kept current while the page is open. It starts
+// from the server's first render. The socket sends it as it changes. Without
+// one it is polled, and asked for at once when that render had none.
 export function useLiveGame(platform: Platform, eventId: string, initial: LiveGame | null, enabled: boolean) {
   const [game, setGame] = useState(initial);
   const [at, setAt] = useState<string | null>(null);
@@ -36,25 +38,39 @@ export function useLiveGame(platform: Platform, eventId: string, initial: LiveGa
 
   useEffect(() => {
     if (!enabled) return;
-    // A refresh that finds no game keeps the last one: feeds drop out briefly.
-    const take = (body: LiveBody) => {
-      setGame((current) => body.game ?? current);
-      setAt(body.fetchedAt);
-    };
-    let stopped = false;
-    if (askNow.current) {
-      askNow.current = false;
-      fetch(url, { cache: "no-store" })
-        .then((response) => (response.ok ? (response.json() as Promise<LiveBody>) : null))
-        .then((body) => body && !stopped && take(body))
-        .catch(() => {});
-    }
-    const stop = poll<LiveBody>(url, ms, take, setStale);
-    return () => {
-      stopped = true;
-      stop();
-    };
-  }, [url, ms, enabled]);
+    return follow(
+      { kind: "game", platform, eventId },
+      {
+        update(next, when) {
+          askNow.current = false;
+          setGame(next);
+          setAt(when);
+        },
+        beat: setAt,
+        stale: setStale,
+      },
+      () => {
+        // A refresh that finds no game keeps the last one: feeds drop out briefly.
+        const take = (body: LiveBody) => {
+          setGame((current) => body.game ?? current);
+          setAt(body.fetchedAt);
+        };
+        let stopped = false;
+        if (askNow.current) {
+          askNow.current = false;
+          fetch(url, { cache: "no-store" })
+            .then((response) => (response.ok ? (response.json() as Promise<LiveBody>) : null))
+            .then((body) => body && !stopped && take(body))
+            .catch(() => {});
+        }
+        const stop = poll<LiveBody>(url, ms, take, setStale);
+        return () => {
+          stopped = true;
+          stop();
+        };
+      },
+    );
+  }, [platform, eventId, url, ms, enabled]);
 
   return { game, at, stale };
 }

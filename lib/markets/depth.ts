@@ -131,14 +131,20 @@ async function polymarketSlices(slug: string, range: CandleRange, plan: CandlePl
   return joinSlices(slicesFromSamples(whole), slicesFromSamples(running));
 }
 
-export function loadDepth(event: ListedEvent, contractId: string): Promise<Depth> {
-  return cached(`depth:${event.platform}:${contractId}`, 3_000, async () => {
-    if (event.platform === "kalshi") {
-      const [book, trades] = await Promise.all([kalshiBook(contractId), kalshiTrades(contractId).catch(() => [])]);
-      return { book, trades, fetchedAt: new Date().toISOString() };
-    }
-    return { book: await polymarketBook(contractId), trades: null, fetchedAt: new Date().toISOString() };
-  });
+// `maxAgeMs` is for the live feed: how old a kept answer may be.
+export function loadDepth(event: ListedEvent, contractId: string, maxAgeMs?: number): Promise<Depth> {
+  return cached(
+    `depth:${event.platform}:${contractId}`,
+    3_000,
+    async () => {
+      if (event.platform === "kalshi") {
+        const [book, trades] = await Promise.all([kalshiBook(contractId), kalshiTrades(contractId).catch(() => [])]);
+        return { book, trades, fetchedAt: new Date().toISOString() };
+      }
+      return { book: await polymarketBook(contractId), trades: null, fetchedAt: new Date().toISOString() };
+    },
+    maxAgeMs,
+  );
 }
 
 // Kalshi's finest candle is a minute, so the live line is drawn from the

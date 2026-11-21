@@ -4,7 +4,7 @@ import type { Contract, GameRef, ListedEvent, Picture, Platform, Tick } from "./
 
 type EventDraft = Pick<
   ListedEvent,
-  "platform" | "eventId" | "title" | "category" | "series" | "volume" | "images" | "contracts"
+  "platform" | "eventId" | "title" | "category" | "series" | "tags" | "volume" | "images" | "contracts"
 > & {
   openTime?: string | null;
   settleTime?: string | null;
@@ -81,29 +81,192 @@ export function categoryKey(raw: string | null | undefined): ListedEvent["catego
   return "other";
 }
 
-export function matchesQuery(event: ListedEvent, q: string) {
-  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-  const hay = [
-    event.title,
-    event.subtitle ?? "",
-    event.category,
-    event.series ?? "",
-    ...event.contracts.map((contract) => contract.label),
-  ]
-    .join("\n")
-    .toLowerCase();
-  // Whole words only, so "fed" does not match "Federico".
-  return words.every((word) => {
-    const escaped = word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    return new RegExp(`(?:^|[^a-z0-9])${escaped}(?:[^a-z0-9]|$)`, "i").test(hay);
+// What one venue has for a search: what its own search found, in its order,
+// and the open events of the series the search names, the best series first.
+export type SearchResults = { found: ListedEvent[]; series: ListedEvent[] };
+
+// A search's results from both venues, the best matches first.
+//
+// Each venue's search sends its results in its own order of relevance, and
+// the two orders cannot be compared. Sorting them by volume would not do
+// either: Polymarket US publishes none, so its results would all come last,
+// under whatever Kalshi trades most. So each result is graded here by how the
+// search's words are found in it, and within a grade the venues take turns,
+// each in its own order.
+//
+// Neither venue's search finds a word inside a longer one ("15" in "15m"), and
+// Kalshi's is slow to learn of a market that opened minutes ago. The series a
+// search names fill that in, and lead their venue's turn: asking for "15"
+// is asking for the 15 minute markets.
+//
+// Kalshi's search also knows more than its listings show (a team's nickname,
+// a market's rules), so what it found that matches nowhere is kept, and comes
+// last. Polymarket's is looser ("recession" finds "receptions", and "taylor
+// swift" finds every Swift), so there a result that misses a word is dropped.
+export function rankSearch(q: string, kalshi: SearchResults, polymarket: SearchResults) {
+  const words = wordsOf(q);
+  const [ours, theirs] = [gradeResults(kalshi, words), gradeResults(polymarket, words)];
+  const graded = (results: Graded[], grade: Grade) =>
+    results.filter((result) => result.grade === grade).map((result) => result.event);
+  return [
+    ...([4, 3, 2, 1] as const).flatMap((grade) => interleave(graded(ours, grade), graded(theirs, grade))),
+    ...ours.filter((result) => result.grade === 0 && result.found).map((result) => result.event),
+  ];
+}
+
+// How a search's words are found in an event. A word found whole counts for
+// more than one that only starts a longer word ("fed" in "Federico"), and the
+// title for more than the outcomes and tags.
+// 4: every word is in the title, whole. 3: every word is somewhere, whole.
+// 2: every word at least starts a word of the title. 1: every word at least
+// starts a word somewhere. 0: some word is nowhere.
+type Grade = 0 | 1 | 2 | 3 | 4;
+type Graded = { event: ListedEvent; grade: Grade; found: boolean };
+
+function gradeResults(results: SearchResults, words: string[]): Graded[] {
+  const found = new Map(results.found.map((event) => [event.eventId, event]));
+  const series = new Map(results.series.map((event) => [event.eventId, event]));
+  const ids = new Set(interleave(results.series, results.found).map((event) => event.eventId));
+  return [...ids].flatMap((id) => {
+    const [fresh, sent] = [series.get(id), found.get(id)];
+    const event = fresh && sent ? bothCopies(fresh, sent) : (fresh ?? sent);
+    return event ? [{ event, grade: gradeOf(event, words), found: sent != null }] : [];
   });
 }
 
-export function interleave<T>(left: T[], right: T[]) {
+// An event on both of a venue's lists, listed once. The series' copy has the
+// quotes of the moment, where a search's index runs behind a market that
+// opened minutes ago. The search's copy has the pictures and the game, which
+// Kalshi's series do not send.
+function bothCopies(fresh: ListedEvent, sent: ListedEvent): ListedEvent {
+  return {
+    ...withPictures(fresh, picturesOf(sent)),
+    game: sent.game ?? fresh.game,
+    volume: fresh.volume ?? sent.volume,
+    tags: texts(...fresh.tags, ...sent.tags),
+  };
+}
+
+function gradeOf(event: ListedEvent, words: string[]): Grade {
+  const title = new Set(wordsOf(event.title));
+  const all = new Set(
+    wordsOf(
+      [
+        event.title,
+        event.subtitle ?? "",
+        event.category,
+        event.series ?? "",
+        ...event.tags,
+        ...event.contracts.map((contract) => contract.label),
+      ].join("\n"),
+    ),
+  );
+  const every = (text: Set<string>, whole: boolean) => words.every((word) => hasWord(text, word, whole));
+  if (words.length === 0) return 0;
+  if (every(title, true)) return 4;
+  if (every(all, true)) return 3;
+  if (every(title, false)) return 2;
+  return every(all, false) ? 1 : 0;
+}
+
+// Whether some text has a word of a search. Whole, it is one of the text's
+// own words. Otherwise it may be the start of one, since a search is read
+// while it is typed ("bitc" finds "Bitcoin"), or the plural of one ("cuts"
+// finds "Rate Cut"). A single letter or digit only ever matches whole.
+function hasWord(text: Set<string>, word: string, whole: boolean) {
+  if (text.has(word)) return true;
+  if (whole || word.length < 2) return false;
+  const singular = word.length > 3 && word.endsWith("s") ? word.slice(0, -1) : null;
+  for (const other of text) {
+    if (other.startsWith(word) || other === singular) return true;
+  }
+  return false;
+}
+
+// The words in some text, as search compares them: in lowercase, without
+// accents ("beyonce" finds "Beyoncé"), and with letters apart from digits, so
+// "15" finds "15m" and "btc15min" finds "BTC 15 min".
+function wordsOf(text: string): string[] {
+  const plain = text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+  return plain.match(/\p{L}+|\p{N}+/gu) ?? [];
+}
+
+// A family of events a venue lists under one name: Kalshi's "BTC 15 min",
+// which opens a new event every quarter of an hour.
+export type Series = {
+  // What the venue's events API asks for it by: Kalshi's ticker, Polymarket's id.
+  id: string;
+  // What its events name it by, as their `series`: the ticker again, or
+  // Polymarket's slug.
+  slug: string;
+  title: string;
+  categoryKey: ListedEvent["categoryKey"] | null;
+  // What an event of the series is filed under, beside its own tags.
+  tags: string[];
+  // Which of two matching series comes first: the higher.
+  weight: number;
+  // The words search finds it by.
+  words: string[];
+};
+
+// The series a search names, the best first: those with every word whole
+// before those where a word only starts one of theirs, then by weight.
+export function matchSeries(q: string, series: Series[], limit: number) {
+  const words = wordsOf(q);
+  if (words.length === 0) return [];
+  const matched = series.flatMap((item) => {
+    const text = new Set(item.words);
+    const whole = words.every((word) => hasWord(text, word, true));
+    return whole || words.every((word) => hasWord(text, word, false)) ? [{ item, whole }] : [];
+  });
+  return matched
+    .sort((left, right) => Number(right.whole) - Number(left.whole) || right.item.weight - left.item.weight)
+    .slice(0, limit)
+    .map((match) => match.item);
+}
+
+// Kalshi's list of every series, with the volume each has traded.
+export function parseKalshiSeries(payload: unknown): Series[] {
+  return asArray(asRecord(payload)?.series).flatMap((value) => {
+    const series = asRecord(value);
+    const id = str(series?.ticker);
+    const title = str(series?.title);
+    if (!series || !id || !title || isCombo(id)) return [];
+    const category = str(series.category);
+    const tags = texts(...asArray(series.tags));
+    return {
+      id,
+      slug: id,
+      title,
+      categoryKey: categoryKey(category),
+      tags: texts(title, ...tags),
+      weight: num(series.volume_fp) ?? num(series.volume) ?? 0,
+      words: wordsOf([title, id, category ?? "", ...tags].join("\n")),
+    };
+  });
+}
+
+// Polymarket US's list of series. It publishes no volume for them, so the
+// longest-standing come first. Its events carry tags of their own.
+export function parsePolymarketSeries(payload: unknown): Series[] {
+  return asArray(asRecord(payload)?.series).flatMap((value) => {
+    const series = asRecord(value);
+    const id = numericId(series?.id);
+    const slug = str(series?.slug);
+    const title = str(series?.title);
+    if (!series || !id || !slug || !title) return [];
+    return { id, slug, title, categoryKey: null, tags: [], weight: -Number(id), words: wordsOf(`${title}\n${slug}`) };
+  });
+}
+
+// The lists take turns: the first of each, then the second of each.
+export function interleave<T>(...lists: T[][]) {
   const rows: T[] = [];
-  for (let index = 0; index < Math.max(left.length, right.length); index += 1) {
-    if (left[index]) rows.push(left[index]);
-    if (right[index]) rows.push(right[index]);
+  const longest = Math.max(0, ...lists.map((list) => list.length));
+  for (let index = 0; index < longest; index += 1) {
+    for (const list of lists) {
+      if (index < list.length) rows.push(list[index]);
+    }
   }
   return rows;
 }
@@ -122,6 +285,22 @@ export function parseKalshiEvent(payload: unknown): ListedEvent | null {
   const nested = asArray(event.markets);
   const markets = nested.length > 0 ? nested : asArray(root.markets);
   return kalshiEvent({ ...event, markets }, "volume");
+}
+
+// The open events of some of Kalshi's series, as its site lists them. Each
+// takes its series' tags, which the list does not repeat on its events.
+export function parseKalshiEvents(payload: unknown, series: Series[] = []): ListedEvent[] {
+  const tags = new Map(series.map((item) => [item.slug, item.tags]));
+  return asArray(asRecord(payload)?.events).flatMap((item) => {
+    const event = kalshiEvent(item, "volume");
+    return event ? [{ ...event, tags: texts(...event.tags, ...(tags.get(event.series ?? "") ?? [])) }] : [];
+  });
+}
+
+// The events of each series, in the order the series are given, the series
+// taking turns: something of each before more of any.
+export function bySeries(events: ListedEvent[], series: Series[], each: number) {
+  return interleave(...series.map((item) => events.filter((event) => event.series === item.slug).slice(0, each)));
 }
 
 export function parsePolymarketList(payload: unknown): ListedEvent[] {
@@ -180,6 +359,7 @@ function summarize(draft: EventDraft): ListedEvent | null {
     category: draft.category,
     categoryKey: categoryKey(draft.category),
     series: draft.series,
+    tags: draft.tags,
     subtitle: lead.label,
     leadId: lead.id,
     yesBid: lead.yesBid,
@@ -210,7 +390,9 @@ function isCombo(ticker: string) {
 function kalshiEvent(value: unknown, volumeKey: "recent_volume" | "volume") {
   const event = asRecord(value);
   if (!event) return null;
-  const eventId = str(event.event_ticker);
+  // Kalshi's search, its trade API and its site's event lists each spell a
+  // few fields their own way.
+  const eventId = str(event.event_ticker) ?? str(event.ticker);
   const title = str(event.event_title) ?? str(event.title);
   if (!eventId || !title || isCombo(eventId)) return null;
   const markets = asArray(event.markets).map(asRecord);
@@ -222,10 +404,12 @@ function kalshiEvent(value: unknown, volumeKey: "recent_volume" | "volume") {
     title,
     category,
     series: str(event.series_ticker),
+    // "Highest temperature in NYC", for an event titled with "New York City".
+    tags: texts(event.series_title, event.event_subtitle, event.sub_title, ...asArray(event.tags)),
     volume: num(event[volumeKey]),
     images: kalshiImages(event),
     contracts: asArray(event.markets).flatMap((market) => kalshiContract(market) ?? []),
-    openTime: earliest(markets.map((market) => str(market?.open_time))),
+    openTime: earliest(markets.map((market) => str(market?.open_time) ?? str(market?.open_date))),
     settleTime: earliest(markets.map((market) => str(market?.expected_expiration_time))),
     game: kalshiGameRef(event, category),
   });
@@ -241,7 +425,7 @@ function kalshiGameRef(event: Record<string, unknown>, category: string): GameRe
 function kalshiContract(value: unknown): Contract | null {
   const market = asRecord(value);
   if (!market) return null;
-  const id = str(market.ticker);
+  const id = str(market.ticker) ?? str(market.ticker_name);
   if (!id || isCombo(id)) return null;
   const result = (str(market.result) ?? "").toLowerCase();
   const status = (str(market.status) ?? "").toLowerCase();
@@ -258,9 +442,13 @@ function kalshiContract(value: unknown): Contract | null {
     yesAsk: price(market.yes_ask_dollars) ?? price(market.yes_ask, 100),
     last: price(market.last_price_dollars) ?? price(market.last_price, 100),
     previous: price(market.previous_price_dollars) ?? price(market.previous_price, 100),
-    volume: num(market.volume_24h_fp) ?? num(market.volume_fp) ?? num(market.volume),
+    volume:
+      num(market.volume_24h_fp) ??
+      num(market.volume_24h_contracts_fp) ??
+      num(market.volume_fp) ??
+      num(market.volume),
     openInterest: num(market.open_interest_fp) ?? num(market.open_interest),
-    closeTime: str(market.close_time) ?? str(market.close_ts),
+    closeTime: str(market.close_time) ?? str(market.close_ts) ?? str(market.close_date),
     open: !settled && ["", "active", "open", "initialized"].includes(status),
     settlement: result === "yes" ? 1 : result === "no" ? 0 : scalar,
     settledAt: settled ? str(market.settlement_ts) : null,
@@ -309,6 +497,12 @@ function polymarketEvent(value: unknown) {
     title,
     category: str(event.category) ?? "Other",
     series: str(event.seriesSlug),
+    // "Bitcoin" on an event titled with "BTC", and a team's full name beside
+    // its short one: "Los Angeles Lakers" for "LA Lakers".
+    tags: texts(
+      ...asArray(event.tags).map((tag) => asRecord(tag)?.label),
+      ...asArray(event.teams).flatMap((team) => [asRecord(team)?.name, asRecord(team)?.alias]),
+    ),
     volume: num(event.volume24hr) ?? num(event.volume),
     images: polymarketImages(event),
     contracts: asArray(event.markets).flatMap((market) => polymarketContract(market, title) ?? []),
@@ -480,6 +674,11 @@ function asArray(value: unknown) {
 
 function str(value: unknown) {
   return typeof value === "string" && value.trim() ? value.trim() : null;
+}
+
+// The values that are text, each once.
+function texts(...values: unknown[]) {
+  return [...new Set(values.flatMap((value) => str(value) ?? []))];
 }
 
 // Numbers, and strings that hold one.
