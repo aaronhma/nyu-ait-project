@@ -52,7 +52,7 @@ function Hero({ start, kalshi, polymarket }: { start: Start; kalshi: ListedEvent
       {/* The soft glow behind the words reaches past them only where the page
           has the margin for it, so it never makes a phone's page wider. */}
       <div className="relative mx-auto max-w-2xl text-center before:absolute before:-inset-x-4 before:-inset-y-8 before:-z-10 before:rounded-full before:bg-canvas/70 before:blur-2xl md:before:-inset-x-10">
-        <p className="text-xs font-medium tracking-widest text-muted uppercase">Milestone 3 - November 15, 2026</p>
+        <p className="text-xs font-medium tracking-widest text-muted uppercase">Milestone 4 - November 23, 2026</p>
         {/* The negative margins close up the clear space under the wordmark. */}
         <h1 className="mt-4 sm:mt-3">
           <Logo height={96} eager className="mx-auto -mb-2 h-16 sm:-mb-4 sm:h-24" />
