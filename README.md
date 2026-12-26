@@ -1,11 +1,13 @@
 # Polytrading
 
+![nyu torch](https://raw.githubusercontent.com/aaronhma/aaronhma/refs/heads/master/nyu.svg)
+
+## NYU Fall 2026 CSCI-UA.0467 Applied Internet Technology Final Project
+
 ## Completed by [@aaronhma](https://github.com/aaronhma)
 
-- **ATTENTION GRADERS!** View Milestone 4 progress report at MILESTONE_04.md [here](MILESTONE_04.md).
-
 > [!NOTE]
-> I received approval from Professor Versoza to use Next.js and Supabase on Thursday, November 5, 2026.
+> The following is an exact copy of the original project proposal. The final project may contain differences or vary in implementation details.
 
 ## Overview
 
@@ -298,8 +300,6 @@ An example **Alert**:
   - candidate modules / solutions: lightweight-charts, Chart.js, Apache ECharts, D3 (more flexible, much more work)
 
 22 points total out of 10 required points
-
-## [Link to Initial Main Project File](app.mjs)
 
 ## Annotations / References Used
 
